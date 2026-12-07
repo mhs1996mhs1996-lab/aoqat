@@ -123,9 +123,13 @@ class OwnerPilotActivity : Activity() {
         }
         fun add(text:String,action:()->Unit){box.addView(Button(this).apply{this.text=text;setOnClickListener{if(!busy)action()}})}
         add("عرض حالة المشاركة"){runTask{PilotCloud.status(this,it)}}
-        add("تفعيل مشاركة الإحصائيات"){android.app.AlertDialog.Builder(this).setTitle("مشاركة اختيارية").setMessage("يُرسل معرّف عشوائي للتسجيل، رقم البناء، وتسلسل وحالة OTA فقط إلى خدمة الإدارة. لا يُرسل اسم أو موقع أو بيانات الصلاة. يمكنك الإيقاف وحذف التقرير. يحتاج اعتماد المالك.").setNegativeButton("إلغاء",null).setPositiveButton("موافق"){_,_->runTask{PilotCloud.register(this,it)}}.show()}
+        add("تفعيل مشاركة الإحصائيات"){android.app.AlertDialog.Builder(this).setTitle("مشاركة اختيارية").setMessage("يُرسل معرّف عشوائي، رقم البناء، وتسلسل وحالة OTA، ومعرّف الإعلان عند إنشاء إشعاره. لا يُرسل اسم أو موقع أو بيانات الصلاة. يمكنك الإيقاف وحذف التقرير والربط. يحتاج اعتماد المالك.").setNegativeButton("إلغاء",null).setPositiveButton("موافق"){_,_->runTask{PilotCloud.register(this,it)}}.show()}
+        add("نسخ رمز الربط"){runTask{PilotCloud.copyCode(this,it)}}
         add("إرسال تقرير الآن"){runTask{PilotCloud.send(this,it)}}
         add("إيقاف المشاركة وحذف التقرير"){runTask{PilotCloud.stop(this,it)}}
+        add("تفعيل إشعارات التجريبية"){if(android.os.Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED){requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),1509);result.text="امنح الإذن ثم اضغط تفعيل إشعارات التجريبية مرة أخرى."}else runTask{PilotCloud.enableNotices(this,it)}}
+        add("فحص الإشعارات الجديدة الآن"){runTask{PilotCloud.checkNotices(this,it)}}
+        add("إيقاف إشعارات التجريبية"){runTask{PilotCloud.disableNotices(this,it)}}
         add("عرض المحتوى المعتمد للتجريبية"){runTask{PilotCloud.preview(this,it)}}
         box.addView(result)
         val scroll=ScrollView(this).apply{addView(box)}

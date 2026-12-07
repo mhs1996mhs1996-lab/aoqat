@@ -21,12 +21,12 @@ import javax.crypto.spec.GCMParameterSpec
 internal object PilotCloud {
     private const val ROOT="https://ytdvhiijxxaqofduorwm.supabase.co"
     private const val PUBLIC_KEY="sb_publishable_dQRoxdwRJDDgWLze1U4ZqA_aaVlKC-1"
-    private const val ALIAS="aoqat_pilot_report_session_v1"
+    private const val ALIAS="aoqat_pilot_pair_v2"
     private val worker=Executors.newSingleThreadExecutor()
     private fun requirePilot(c:Context) {
         require(BuildConfig.OWNER_PILOT_ENABLED && c.packageName.endsWith(".ownerpilot"))
     }
-    private fun stateFile(c:Context)=File(c.noBackupFilesDir,"pilot-cloud-session-v1")
+    private fun stateFile(c:Context)=File(c.noBackupFilesDir,"pilot-cloud-pair-v2")
     private fun key():SecretKey{
         val ks=KeyStore.getInstance("AndroidKeyStore").apply{load(null)}
         (ks.getKey(ALIAS,null) as? SecretKey)?.let{return it}
@@ -50,9 +50,7 @@ internal object PilotCloud {
         catch(e:Exception){f.failWrite(out);throw e}
     }
     private fun request(path:String,method:String="GET",jwt:String?=null,body:JSONObject?=null,prefer:String?=null):String{
-        require(path=="/auth/v1/signup"||path=="/auth/v1/token?grant_type=refresh_token"||
-            path.startsWith("/rest/v1/aoqat_admin_device_reports")||
-            path.startsWith("/rest/v1/aoqat_admin_report_enrollment?")||
+        require(path=="/rest/v1/rpc/aoqat_pilot_submit"||
             path.startsWith("/rest/v1/aoqat_pilot_preview_feed?"))
         val c=URL(ROOT+path).openConnection() as HttpURLConnection
         try{
@@ -69,13 +67,11 @@ internal object PilotCloud {
             }}
         }finally{c.disconnect()}
     }
-    private fun session(c:Context,s:JSONObject):Pair<JSONObject,String>{
-        val now=System.currentTimeMillis()/1000
-        if(s.optLong("expires",0)>now+120 && s.optString("access").isNotEmpty())return s to s.getString("access")
-        val auth=JSONObject(request("/auth/v1/token?grant_type=refresh_token","POST",body=JSONObject().put("refresh_token",s.getString("refresh"))))
-        val user=auth.getJSONObject("user");require(user.optBoolean("is_anonymous")&&user.getString("id")==s.getString("id"))
-        s.put("access",auth.getString("access_token")).put("refresh",auth.getString("refresh_token")).put("expires",now+auth.optLong("expires_in",3600));save(c,s)
-        return s to s.getString("access")
+    private fun hex(bytes:ByteArray)=bytes.joinToString(""){ "%02x".format(it.toInt() and 255) }
+    private fun pairing(s:JSONObject):String=s.getString("id")+":"+hex(java.security.MessageDigest.getInstance("SHA-256").digest(s.getString("secret").toByteArray(Charsets.UTF_8)))
+    private fun submit(s:JSONObject,action:String,extra:JSONObject=JSONObject()):Boolean{
+        extra.put("p_device",s.getString("id")).put("p_secret",s.getString("secret")).put("p_action",action)
+        return request("/rest/v1/rpc/aoqat_pilot_submit","POST",body=extra).trim()=="true"
     }
     private fun task(c:Context,callback:(String)->Unit,work:(Context)->String){
         val app=c.applicationContext
@@ -84,22 +80,18 @@ internal object PilotCloud {
     fun register(c:Context,cb:(String)->Unit)=task(c,cb){app->
         var s=load(app)
         if(s==null){
-            val a=JSONObject(request("/auth/v1/signup","POST",body=JSONObject()))
-            val u=a.getJSONObject("user");require(u.optBoolean("is_anonymous"))
-            s=JSONObject().put("id",u.getString("id")).put("access",a.getString("access_token")).put("refresh",a.getString("refresh_token"))
-                .put("expires",System.currentTimeMillis()/1000+a.optLong("expires_in",3600)).put("enabled",true)
+            val bytes=ByteArray(32);java.security.SecureRandom().nextBytes(bytes)
+            s=JSONObject().put("id",java.util.UUID.randomUUID().toString()).put("secret",hex(bytes)).put("enabled",true)
             save(app,s)
         }else{s.put("enabled",true);save(app,s)}
-        "معرّف المشاركة: "+s.getString("id")+"\nانسخه للمالك لاعتماد الجهاز، ثم اضغط إرسال تقرير."
+        "رمز الربط: "+pairing(s)+"\nاضغط نسخ رمز الربط، ثم اعتمده في لوحة الإدارة B50 وأرسل التقرير."
     }
     fun status(c:Context,cb:(String)->Unit)=task(c,cb){app->
-        val s=load(app);if(s==null)"المشاركة متوقفة. لا يوجد معرّف سحابي." else "المشاركة: "+(if(s.optBoolean("enabled"))"مفعّلة" else "متوقفة")+"\nمعرّف المشاركة: "+s.getString("id")
+        val s=load(app);if(s==null)"المشاركة متوقفة. لا يوجد معرّف سحابي." else "المشاركة: "+(if(s.optBoolean("enabled"))"مفعّلة" else "متوقفة")+"\nرمز الربط: "+pairing(s)
     }
     private fun report(c:Context,s:JSONObject):String{
         if(!s.optBoolean("enabled"))return "المشاركة متوقفة."
-        val (_,jwt)=session(c,s)
-        val enrollment=JSONArray(request("/rest/v1/aoqat_admin_report_enrollment?select=user_id&limit=1",jwt=jwt))
-        if(enrollment.length()!=1)return "الجهاز ينتظر اعتماد المالك: "+s.getString("id")
+
         val build=c.packageManager.getPackageInfo(c.packageName,0).versionCode
         val p=c.getSharedPreferences("web_updates_v3_owner_pilot",Context.MODE_PRIVATE)
         val active=p.getString("active",null);val trial=p.getString("trial",null)
@@ -109,33 +101,128 @@ internal object PilotCloud {
             m.getLong("sequence").coerceAtLeast(0)
         }catch(_:Exception){0L}else 0L
         val state=when{p.getString("pending",null)!=null||trial!=null->"pending";p.getString("blocked",null)!=null->"failed";seq>0->"applied";else->"none"}
-        val body=JSONObject().put("user_id",s.getString("id")).put("channel","owner-pilot").put("native_build",build)
-            .put("ota_sequence",seq).put("update_status",state)
-        request("/rest/v1/aoqat_admin_device_reports?on_conflict=user_id","POST",jwt,body,"resolution=merge-duplicates,return=minimal")
+        val body=JSONObject().put("p_build",build).put("p_seq",seq).put("p_status",state)
+        if(!submit(s,"report",body))return "الجهاز غير معتمد بعد. انسخ رمز الربط واعتمده من لوحة الإدارة."
         s.put("lastSent",System.currentTimeMillis());save(c,s)
-        return "✓ تم إرسال تقرير التجريبية B"+build+" · OTA "+seq+" · "+state
+        return "✓ تم إرسال تقرير التجريبية B"+build+" · OTA "+seq+" · "+when(state){"applied"->"مستلم";"failed"->"فشل";"pending"->"قيد الانتظار";else->"لا تحديث"}
     }
     fun send(c:Context,cb:(String)->Unit)=task(c,cb){app->val s=load(app);if(s==null)"سجّل المشاركة أولاً." else report(app,s)}
     fun maybeSend(c:Context){
         if(!BuildConfig.OWNER_PILOT_ENABLED||!c.packageName.endsWith(".ownerpilot"))return
         val app=c.applicationContext
-        // No I/O or network on the main thread, no registration on app launch.
-        worker.execute{try{val s=load(app)?:return@execute;if(s.optBoolean("enabled")&&System.currentTimeMillis()-s.optLong("lastSent")>=86400000L)report(app,s)}catch(_:Exception){}}
+        worker.execute{
+            try{
+                val p=prefs(app)
+                if(System.currentTimeMillis()-p.getLong("last_attempt",0)>120000L){
+                    p.edit().putLong("last_attempt",System.currentTimeMillis()).apply()
+                    val s=load(app)
+                    if(s!=null&&s.optBoolean("enabled")&&System.currentTimeMillis()-s.optLong("lastSent")>=86400000L)report(app,s)
+                    if(p.getBoolean("notices",false))pollNotices(app)
+                }
+            }catch(_:Exception){}
+        }
+        schedule(app)
+    }
+    fun copyCode(c:Context,cb:(String)->Unit)=task(c,cb){app->
+        val s=load(app)
+        if(s==null||!s.optBoolean("enabled"))"فعّل المشاركة أولاً." else{
+            val code=pairing(s)
+            android.os.Handler(android.os.Looper.getMainLooper()).post{
+                app.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("رمز ربط التجريبية",code))
+            }
+            "تم نسخ رمز الربط. الصقه في زر اعتماد جهاز تجريبي بلوحة الإدارة B50."
+        }
     }
     fun stop(c:Context,cb:(String)->Unit)=task(c,cb){app->
         val s=load(app)
         if(s==null)"المشاركة متوقفة." else{
             s.put("enabled",false);save(app,s)
-            try{val (_,jwt)=session(app,s);request("/rest/v1/aoqat_admin_device_reports?user_id=eq."+s.getString("id"),"DELETE",jwt,null,"return=minimal")
-                "تم إيقاف المشاركة وحذف التقرير السحابي. يبقى معرّف التسجيل المشفر محلياً."
+            try{val removed=submit(s,"remove");if(removed){android.util.AtomicFile(stateFile(app)).delete();"تم إيقاف المشاركة وحذف التقرير والربط السحابي."}else{"تم إيقاف المشاركة محلياً؛ لم يؤكد الخادم وجود ربط مطابق لحذفه."}
             }catch(_:Exception){"تم إيقاف الإرسال محلياً. تعذر حذف التقرير السحابي؛ أعد المحاولة عند الاتصال."}
         }
     }
-    fun preview(c:Context,cb:(String)->Unit)=task(c,cb){_->
-        val rows=JSONArray(request("/rest/v1/aoqat_pilot_preview_feed?select=kind,payload,published_at&order=published_at.desc&limit=20"))
-        if(rows.length()==0)"لا يوجد محتوى معتمد للتجريبية." else buildString{
-            append("معاينة فقط — لا تغيير للأذان أو المواقيت\n")
-            for(i in 0 until rows.length()){val r=rows.getJSONObject(i);append("\n").append(r.getString("kind")).append(" · ").append(r.getString("published_at")).append("\n").append(r.getJSONObject("payload").toString(2)).append("\n")}
+    private fun prefs(c:Context)=c.getSharedPreferences("pilot_notice_optin_v2",Context.MODE_PRIVATE)
+    private const val CHANNEL="aoqat_pilot_cloud_messages_v2"
+    private const val JOB=15092
+    private fun manager(c:Context)=c.getSystemService(android.app.NotificationManager::class.java)
+    private fun permitted(c:Context)=manager(c).areNotificationsEnabled()&&(android.os.Build.VERSION.SDK_INT<33||c.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)==android.content.pm.PackageManager.PERMISSION_GRANTED)
+    fun schedule(c:Context){
+        if(!BuildConfig.OWNER_PILOT_ENABLED||!c.packageName.endsWith(".ownerpilot"))return
+        val scheduler=c.getSystemService(android.app.job.JobScheduler::class.java)
+        if(!prefs(c).getBoolean("notices",false)){scheduler.cancel(JOB);return}
+        if(scheduler.getPendingJob(JOB)==null)try{
+            scheduler.schedule(android.app.job.JobInfo.Builder(JOB,android.content.ComponentName(c,PilotNoticeJob::class.java))
+                .setRequiredNetworkType(android.app.job.JobInfo.NETWORK_TYPE_ANY).setPeriodic(15L*60*1000).setPersisted(true).build())
+        }catch(_:Exception){}
+    }
+    fun enableNotices(c:Context,cb:(String)->Unit)=task(c,cb){app->
+        if(!permitted(app))"فعّل إذن الإشعارات للتجريبية أولاً." else{
+            val p=prefs(app)
+            if(!p.getBoolean("notices",false))p.edit().putBoolean("notices",true).putLong("since",System.currentTimeMillis()).apply()
+            schedule(app)
+            "تم تفعيل إشعارات التجريبية الجديدة. الفحص عند فتح التطبيق ودورياً حسب أندرويد؛ ليس إرسالاً فورياً مضموناً."
         }
+    }
+    fun disableNotices(c:Context,cb:(String)->Unit)=task(c,cb){app->
+        prefs(app).edit().putBoolean("notices",false).apply();schedule(app);"تم إيقاف إشعارات السحابة التجريبية."
+    }
+    private fun date(s:String)=try{java.time.OffsetDateTime.parse(s).atZoneSameInstant(java.time.ZoneId.of("Asia/Baghdad")).format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm"))}catch(_:Exception){s}
+    private fun kind(k:String)=when(k){"announcement"->"إعلان";"notification"->"تنبيه";"prayer"->"مواقيت";"hijri"->"تاريخ هجري";else->"محتوى"}
+    private fun label(k:String)=when(k){"title"->"العنوان";"body"->"النص";"date"->"التاريخ";"fajr"->"الفجر";"sunrise"->"الشروق";"dhuhr"->"الظهر";"asr"->"العصر";"maghrib"->"المغرب";"isha"->"العشاء";"year"->"السنة";"month"->"الشهر";"start_date"->"بداية الشهر";"source"->"المصدر";else->k}
+    private fun feed():JSONArray=JSONArray(request("/rest/v1/aoqat_pilot_preview_feed?select=draft_id,kind,payload,published_at&order=published_at.desc&limit=50"))
+    fun preview(c:Context,cb:(String)->Unit)=task(c,cb){_->
+        val rows=feed()
+        if(rows.length()==0)"لا يوجد محتوى معتمد للتجريبية." else buildString{
+            append("محتوى التجريبية — لا تغيير للأذان أو المواقيت\n")
+            for(i in 0 until rows.length()){
+                val r=rows.getJSONObject(i);val p=r.getJSONObject("payload")
+                append("\n").append(kind(r.getString("kind"))).append(" · ").append(date(r.getString("published_at"))).append("\n")
+                for(k in listOf("title","body","date","fajr","sunrise","dhuhr","asr","maghrib","isha","year","month","start_date","source"))
+                    if(p.has(k))append(label(k)).append(": ").append(p.optString(k)).append("\n")
+            }
+        }
+    }
+    private fun pollNotices(c:Context,stopped:()->Boolean={false}):String{
+        requirePilot(c);val p=prefs(c)
+        if(!p.getBoolean("notices",false))return "إشعارات التجريبية متوقفة."
+        if(!permitted(c))return "إذن الإشعارات غير متاح."
+        val nm=manager(c);nm.createNotificationChannel(android.app.NotificationChannel(CHANNEL,"إعلانات التجريبية",android.app.NotificationManager.IMPORTANCE_DEFAULT))
+        if(nm.getNotificationChannel(CHANNEL).importance==android.app.NotificationManager.IMPORTANCE_NONE)return "قناة الإعلانات متوقفة."
+        val rows=feed();val since=maxOf(p.getLong("since",System.currentTimeMillis()),System.currentTimeMillis()-7L*86400000L)
+        val seen=HashSet(p.getStringSet("seen",emptySet())?:emptySet())
+        val pending=HashSet(p.getStringSet("pending_ack",emptySet())?:emptySet())
+        var count=0
+        for(i in rows.length()-1 downTo 0){
+            if(stopped()||!p.getBoolean("notices",false))break
+            val row=rows.getJSONObject(i);val k=row.getString("kind")
+            if(k!="announcement"&&k!="notification")continue
+            val id=java.util.UUID.fromString(row.getString("draft_id")).toString()
+            val time=java.time.OffsetDateTime.parse(row.getString("published_at")).toInstant().toEpochMilli()
+            if(time<since||id in seen)continue
+            val body=row.getJSONObject("payload");val title=body.optString("title").trim();val message=body.optString("body").trim()
+            if(title.isEmpty()||message.isEmpty()||title.length>120||message.length>1500)continue
+            val open=android.app.PendingIntent.getActivity(c,id.hashCode(),android.content.Intent(c,OwnerPilotActivity::class.java),android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
+            val notification=android.app.Notification.Builder(c,CHANNEL).setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentTitle(title).setContentText(message).setStyle(android.app.Notification.BigTextStyle().bigText(message))
+                .setContentIntent(open).setAutoCancel(true).setOnlyAlertOnce(true).build()
+            nm.notify("pilot-cloud:"+id,15093,notification)
+            seen.add(id);count++
+            if(load(c)?.optBoolean("enabled")==true)pending.add(id)
+            p.edit().putStringSet("seen",HashSet(seen)).putStringSet("pending_ack",HashSet(pending)).commit()
+        }
+        // Retain all IDs for the current opt-in window; do not mark receipt as read.
+        val s=load(c)
+        if(s!=null&&s.optBoolean("enabled")){
+            for(id in pending.toList().take(50)){
+                if(stopped())break
+                try{if(submit(s,"posted",JSONObject().put("p_notice",id)))pending.remove(id)}catch(_:Exception){break}
+            }
+        }else pending.clear()
+        p.edit().putStringSet("pending_ack",pending).apply()
+        return "تم فحص الإعلانات الجديدة. إشعارات أُنشئت: "+count
+    }
+    fun checkNotices(c:Context,cb:(String)->Unit)=task(c,cb){app->pollNotices(app)}
+    fun job(c:Context,stopped:()->Boolean,done:()->Unit){
+        worker.execute{try{requirePilot(c);if(!stopped())pollNotices(c,stopped)}catch(_:Exception){}finally{done()}}
     }
 }
