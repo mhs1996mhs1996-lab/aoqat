@@ -35,7 +35,7 @@ class NativeDeltaActivity:Activity(){
         if(!allowed()){finish();return}
         window.statusBarColor=Color.rgb(232,242,244);window.navigationBarColor=Color.rgb(232,242,244)
         window.decorView.systemUiVisibility=View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
-        val scroll=ScrollView(this)
+        val scroll=ScrollView(this).apply{isFillViewport=true;setBackgroundColor(Color.rgb(248,250,252))}
         val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;layoutDirection=View.LAYOUT_DIRECTION_RTL;setPadding(dp(18),dp(16),dp(18),dp(16));setBackgroundColor(Color.rgb(248,250,252))}
         fun label(s:String,size:Float)=TextView(this).apply{text=s;textSize=size;setTextColor(Color.rgb(26,45,76));setPadding(0,dp(7),0,dp(7))}
         fun button(s:String,action:()->Unit)=Button(this).apply{text=s;isAllCaps=false;minHeight=dp(48);setOnClickListener{if(!busy)action()};panel.addView(this)}
@@ -66,13 +66,14 @@ class NativeDeltaActivity:Activity(){
         require(name=="manifest.json"||name=="patch.aqd")
         val c=URL(root()+name).openConnection() as HttpURLConnection
         c.instanceFollowRedirects=false;c.connectTimeout=15000;c.readTimeout=30000;c.useCaches=false
-        try{if(c.responseCode==404)throw FileNotFoundException();require(c.responseCode==200);return c.inputStream.use(read)}
+        try{if(c.responseCode==404){if(name=="manifest.json")throw NoDeltaAvailable();throw FileNotFoundException()};require(c.responseCode==200);return c.inputStream.use(read)}
         finally{c.disconnect()}
     }
+    private class NoDeltaAvailable:IOException()
     private fun checkRemote(){
         runTask("جارٍ التحقق من القناة الجزئية…"){
             remoteManifest=null
-            val m=remote("manifest.json"){i->val b=ByteArrayOutputStream();NativeDeltaCodec.copyBounded(i,b,16384);JSONObject(b.toString("UTF-8"))}
+            val m=try{remote("manifest.json"){i->val b=ByteArrayOutputStream();NativeDeltaCodec.copyBounded(i,b,16384);JSONObject(b.toString("UTF-8"))}}catch(_:NoDeltaAvailable){return@runTask "✓ لا يوجد تحديث جزئي جديد حالياً. نسختك تعمل بصورة طبيعية."}
             NativeDeltaManifest.verify(m,build,System.currentTimeMillis())
             val base=File(applicationInfo.sourceDir)
             require(applicationInfo.splitSourceDirs.isNullOrEmpty()&&base.length()==m.getLong("baseSize")&&NativeDeltaCodec.hash(base)==m.getString("baseSha256"))

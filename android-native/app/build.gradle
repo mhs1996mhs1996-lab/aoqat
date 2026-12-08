@@ -35,8 +35,8 @@ android {
         applicationId 'com.aoqat.calendar'
         minSdk 26
         targetSdk 34
-        versionCode 156 // Main-only signed APK delta updater
-        versionName '2.13.5'
+        versionCode 157 // First native delta validation target
+        versionName '2.13.6'
     }
 
     buildFeatures { buildConfig true }

@@ -1,0 +1,60 @@
+name: Main B157 first delta target QA
+on:
+  push:
+    branches: [test/main-b157-first-delta-20261208]
+permissions:
+  contents: read
+jobs:
+  qa:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - name: Scope and regression checks
+        run: |
+          python3 security/check-no-private-keys.py
+          python3 security/check-sacred-content.py
+          node tests/main-b155-quiet-controls.test.cjs
+          python3 tests/native-delta-generator-check.py
+          python3 - <<'PY'
+          import subprocess
+          changed=subprocess.check_output(['git','diff','--name-only','070af0373d42f70af63c2a34a9008f71697bb5ff','HEAD'],text=True).splitlines()
+          assert set(changed)==set(["android-native/app/src/main/java/com/aoqat/calendar/NativeDeltaActivity.kt","android-native/app/build.gradle","android-native/prepare-production-b153.py",".github/workflows/main-b157-delta-qa.yml"]),changed
+          from pathlib import Path
+          p=Path('android-native/app/src/main/java/com/aoqat/calendar')
+          a=(p/'NativeDeltaActivity.kt').read_text()
+          assert 'production-delta/' in a and 'canRequestPackageInstalls()' in a and 'verifyApk(output' in a and 'old.toSet()==next.toSet()' in a
+          assert 'BuildConfig.BUILD_TYPE=="release"' in a and '!BuildConfig.OWNER_PILOT_ENABLED' in a
+          assert 'ACTION_VIEW' in a and 'FLAG_GRANT_READ_URI_PERMISSION' in a
+          assert 'DexClassLoader' not in a and 'Runtime.exec' not in a
+          assert 'REQUEST_INSTALL_PACKAGES' not in Path('android-native/app/src/main/AndroidManifest.xml').read_text()
+          assert 'REQUEST_INSTALL_PACKAGES' in Path('android-native/app/src/release/AndroidManifest.xml').read_text()
+          PY
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17'}
+      - uses: gradle/actions/setup-gradle@v4
+        with: {gradle-version: '8.9'}
+      - name: Native tests and main APK
+        run: gradle -p android-native --no-daemon :app:testDebugUnitTest :app:assembleRelease
+      - name: Verify actual main APK content and prepare SHA256
+        run: |
+          python3 - <<'PY'
+          import zipfile,json,hashlib
+          from pathlib import Path
+          p=Path('android-native/app/build/outputs/apk/release/app-release-unsigned.apk')
+          m=json.loads(Path('android-native/production-b155-ota2-baseline/manifest.json').read_text())
+          with zipfile.ZipFile(p) as z:
+              for name,h in m['files'].items():assert hashlib.sha256(z.read('assets/www/'+name)).hexdigest()==h,name
+              bundle=z.read('assets/www/js/apk-startup-bundle.js').decode()
+              assert 'النسخة الرئيسية 2.13.6 (بناء 157)' in bundle and 'openNativeDelta' in bundle
+          PY
+          mkdir -p output
+          cp android-native/app/build/outputs/apk/release/app-release-unsigned.apk output/aoqat-main-b157-unsigned.apk
+          cd output
+          sha256sum aoqat-main-b157-unsigned.apk > aoqat-main-b157-unsigned.apk.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aoqat-main-b157-unsigned
+          path: output/
+          if-no-files-found: error
