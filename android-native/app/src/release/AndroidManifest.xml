@@ -1,7 +1,28 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <application>
-        <activity android:name=".NativeDeltaActivity" android:exported="false"/>
+        <activity android:name=".NativeDeltaActivity" android:exported="true"
+            android:label="اوقات الصلاة في الحويجة" android:excludeFromRecents="true"
+            android:configChanges="orientation|screenSize|keyboardHidden">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:scheme="content" android:mimeType="application/vnd.aoqat.delta"/>
+                <data android:scheme="content" android:mimeType="application/x-aoqat-delta"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:scheme="content" android:host="*" android:pathPattern=".*\\.aqd" android:mimeType="application/octet-stream"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="application/vnd.aoqat.delta"/>
+                <data android:mimeType="application/x-aoqat-delta"/>
+                <data android:mimeType="application/octet-stream"/>
+            </intent-filter>
+        </activity>
         <provider android:name=".NativeDeltaProvider" android:authorities="${applicationId}.native-delta" android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/native_delta_paths"/>
         </provider>

@@ -20,11 +20,11 @@ jobs:
           python3 - <<'PY'
           import subprocess
           changed=subprocess.check_output(['git','diff','--name-only','070af0373d42f70af63c2a34a9008f71697bb5ff','HEAD'],text=True).splitlines()
-          assert set(changed)==set(["android-native/app/src/main/java/com/aoqat/calendar/NativeDeltaActivity.kt","android-native/app/build.gradle","android-native/prepare-production-b153.py",".github/workflows/main-b157-delta-qa.yml"]),changed
+          assert set(changed)==set(["android-native/app/src/main/java/com/aoqat/calendar/NativeDeltaActivity.kt","android-native/app/build.gradle","android-native/prepare-production-b153.py",".github/workflows/main-b157-delta-qa.yml","android-native/app/src/release/AndroidManifest.xml","android-native/app/src/main/java/com/aoqat/calendar/MainActivity.kt","android-native/tools/NATIVE-DELTA.md","android-native/app/src/test/java/com/aoqat/calendar/NativeDeltaManifestTest.kt"]),changed
           from pathlib import Path
           p=Path('android-native/app/src/main/java/com/aoqat/calendar')
           a=(p/'NativeDeltaActivity.kt').read_text()
-          assert 'production-delta/' in a and 'canRequestPackageInstalls()' in a and 'verifyApk(output' in a and 'old.toSet()==next.toSet()' in a
+          assert 'Intent.ACTION_SEND' in a and 'Intent.ACTION_VIEW' in a and 'canRequestPackageInstalls()' in a and 'verifyApk(output' in a and 'old.toSet()==next.toSet()' in a
           assert 'BuildConfig.BUILD_TYPE=="release"' in a and '!BuildConfig.OWNER_PILOT_ENABLED' in a
           assert 'ACTION_VIEW' in a and 'FLAG_GRANT_READ_URI_PERMISSION' in a
           assert 'DexClassLoader' not in a and 'Runtime.exec' not in a
@@ -47,7 +47,7 @@ jobs:
           with zipfile.ZipFile(p) as z:
               for name,h in m['files'].items():assert hashlib.sha256(z.read('assets/www/'+name)).hexdigest()==h,name
               bundle=z.read('assets/www/js/apk-startup-bundle.js').decode()
-              assert 'النسخة الرئيسية 2.13.6 (بناء 157)' in bundle and 'openNativeDelta' in bundle
+              assert 'النسخة الرئيسية 2.13.6 (بناء 157)' in bundle and 'openNativeDelta' not in bundle and 'supportsNativeDelta' not in bundle
           PY
           mkdir -p output
           cp android-native/app/build/outputs/apk/release/app-release-unsigned.apk output/aoqat-main-b157-unsigned.apk

@@ -770,8 +770,6 @@ class MainActivity : Activity() {
     }
 
     inner class AndroidBridge {
-        @JavascriptInterface fun supportsNativeDelta():Boolean = !BuildConfig.OWNER_PILOT_ENABLED && packageName=="com.aoqat.calendar" && BuildConfig.BUILD_TYPE=="release"
-        @JavascriptInterface fun openNativeDelta(){runOnUiThread{if(supportsNativeDelta())startActivity(Intent(this@MainActivity,NativeDeltaActivity::class.java))}}
         @JavascriptInterface fun requestPrayerAudioDndPermission(){runOnUiThread{
             val nm=getSystemService(NOTIFICATION_SERVICE) as NotificationManager
             if(!nm.isNotificationPolicyAccessGranted){

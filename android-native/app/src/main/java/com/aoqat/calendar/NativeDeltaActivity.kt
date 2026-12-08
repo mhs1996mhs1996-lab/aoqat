@@ -6,89 +6,75 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
+import android.provider.OpenableColumns
 import android.view.View
 import android.widget.*
 import androidx.core.content.FileProvider
 import org.json.JSONObject
 import java.io.*
-import java.net.HttpURLConnection
-import java.net.URL
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
-/** User-initiated download/import and system APK installer; no dynamic code loading. */
+/** Hidden file handler; no launcher, menu entry, dynamic loading or silent install. */
 class NativeDeltaActivity:Activity(){
     private lateinit var result:TextView
     private lateinit var install:Button
-    private lateinit var online:Button
-    private lateinit var download:Button
-    private lateinit var local:Button
+    private lateinit var progress:ProgressBar
     private val worker=Executors.newSingleThreadExecutor()
     private var busy=false
     @Volatile private var ready:File?=null
-    @Volatile private var remoteManifest:JSONObject?=null
+    @Volatile private var expiresAt=0L
+    private var offeredInstaller=false
     private val dir get()=File(cacheDir,"native-delta")
     private val build get()=packageManager.getPackageInfo(packageName,0).versionCode
     private fun allowed()=!BuildConfig.OWNER_PILOT_ENABLED&&packageName=="com.aoqat.calendar"&&BuildConfig.BUILD_TYPE=="release"
     private fun dp(n:Int)=(n*resources.displayMetrics.density+.5f).toInt()
+    companion object { private val processing=AtomicBoolean(false) }
     override fun onCreate(saved:Bundle?){
         super.onCreate(saved)
         if(!allowed()){finish();return}
         window.statusBarColor=Color.rgb(232,242,244);window.navigationBarColor=Color.rgb(232,242,244)
         window.decorView.systemUiVisibility=View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
-        val scroll=ScrollView(this).apply{isFillViewport=true;setBackgroundColor(Color.rgb(248,250,252))}
-        val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;layoutDirection=View.LAYOUT_DIRECTION_RTL;setPadding(dp(18),dp(16),dp(18),dp(16));setBackgroundColor(Color.rgb(248,250,252))}
-        fun label(s:String,size:Float)=TextView(this).apply{text=s;textSize=size;setTextColor(Color.rgb(26,45,76));setPadding(0,dp(7),0,dp(7))}
-        fun button(s:String,action:()->Unit)=Button(this).apply{text=s;isAllCaps=false;minHeight=dp(48);setOnClickListener{if(!busy)action()};panel.addView(this)}
-        panel.addView(label("التحديث الجزئي للتطبيق",21f))
-        panel.addView(label("الرئيسية · بناء "+build+"\nتحميل الاختلافات فقط وإعادة تكوين APK الموقّع محلياً. التحديث التلقائي OTA يبقى مستقلاً.",14f))
-        online=button("التحقق من تحديث جزئي"){checkRemote()}
-        download=button("تحميل التحديث الجزئي"){val m=remoteManifest?:return@button
-            runTask("جارٍ تحميل وإعادة تكوين التحديث…"){prepare(m){out->remote("patch.aqd"){i->NativeDeltaCodec.copyBounded(i,out,NativeDeltaCodec.MAX_PATCH+16400)}}}
-        }
-        local=button("اختيار ملف تحديث جزئي (.aqd)"){startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{type="*/*";addCategory(Intent.CATEGORY_OPENABLE)},1561)}
-        install=button("تثبيت التحديث المتحقق منه"){installReady()}
-        result=label("لا يوجد ملف متحقق منه بعد.",14f);panel.addView(result)
-        button("رجوع"){finish()}
-        scroll.addView(panel);setContentView(scroll)
-        uiBusy(false)
-    }
-    private fun uiBusy(v:Boolean){busy=v;online.isEnabled=!v;local.isEnabled=!v;download.isEnabled=!v&&remoteManifest!=null;install.isEnabled=!v&&ready?.isFile==true}
-    private fun runTask(message:String,task:()->String){
-        if(busy||!allowed())return
-        uiBusy(true);result.text=message
+        val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;layoutDirection=View.LAYOUT_DIRECTION_RTL;gravity=android.view.Gravity.CENTER;setPadding(dp(24),dp(24),dp(24),dp(24));setBackgroundColor(Color.rgb(248,250,252))}
+        fun label(s:String,size:Float)=TextView(this).apply{text=s;textSize=size;gravity=android.view.Gravity.CENTER;setTextColor(Color.rgb(26,45,76));setPadding(0,dp(9),0,dp(9))}
+        panel.addView(label("تحديث أوقات الصلاة",23f))
+        progress=ProgressBar(this);panel.addView(progress)
+        result=label("جارٍ التحقق من ملف التحديث…",16f);panel.addView(result)
+        install=Button(this).apply{text="متابعة التحديث";isAllCaps=false;visibility=View.GONE;setOnClickListener{installReady()}}
+        val close=Button(this).apply{text="إغلاق";isAllCaps=false;setOnClickListener{finish()}}
+        panel.addView(install);panel.addView(close);setContentView(panel)
+        if(saved!=null){showError("أعد فتح ملف التحديث من مدير الملفات.");return}
+        val uri=try{incoming(intent)}catch(_:Exception){null}
+        if(uri==null){showError("افتح ملف تحديث .aqd أو شاركه مع أوقات الصلاة.");return}
+        if(!processing.compareAndSet(false,true)){showError("هناك تحديث قيد الفحص بالفعل.");return}
+        busy=true
         worker.execute{
-            val msg=try{task()}catch(e:Exception){"تعذر إكمال التحديث الجزئي. "+(if(e is FileNotFoundException)"لا يوجد تحديث لهذا البناء أو تعذر فتح الملف." else "تحقق من الاتصال وتوافق البناء والتوقيع والمساحة. بقي التطبيق الحالي دون تغيير.")}
-            runOnUiThread{if(!isFinishing&&!isDestroyed){result.text=msg;uiBusy(false)}}
+            try{
+                val cutoff=System.currentTimeMillis()-86400000L
+                dir.listFiles()?.filter{it.name.startsWith("work-")&&it.lastModified()<cutoff}?.forEach{it.deleteRecursively()}
+                File(dir,"install").listFiles()?.filter{it.name.startsWith("verified-")&&it.lastModified()<cutoff}?.forEach{it.delete()}
+                require(uri.scheme=="content" && uri.authority!=null && uri.authority!=packageName && !uri.authority!!.startsWith(packageName+"."))
+                val named=try{contentResolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use{if(it.moveToFirst())it.getString(0) else null}}catch(_:Exception){null}
+                val mime=intent.type
+                if(mime!="application/vnd.aoqat.delta"&&mime!="application/x-aoqat-delta"){
+                    require(named?.endsWith(".aqd",ignoreCase=true)==true||uri.path?.endsWith(".aqd",ignoreCase=true)==true)
+                }
+                val msg=prepare(null){out->contentResolver.openInputStream(uri)!!.use{NativeDeltaCodec.copyBounded(it,out,NativeDeltaCodec.MAX_PATCH+16400)}}
+                runOnUiThread{if(!isFinishing&&!isDestroyed){busy=false;progress.visibility=View.GONE;result.text=msg;install.visibility=View.VISIBLE;installReady()}}
+            }catch(_:Exception){
+                runOnUiThread{if(!isFinishing&&!isDestroyed)showError("لم يتم تثبيت التحديث. تحقق من أن الملف أصلي ومخصص لهذا الإصدار ومن توفر المساحة. تطبيقك الحالي لم يتغير.")}
+            }finally{processing.set(false)}
         }
     }
-    private fun root()="https://raw.githubusercontent.com/mhs1996mhs1996-lab/aoqat/production-delta/android-updates/native-delta/build-"+build+"/"
-    private fun <T> remote(name:String,read:(InputStream)->T):T{
-        require(name=="manifest.json"||name=="patch.aqd")
-        val c=URL(root()+name).openConnection() as HttpURLConnection
-        c.instanceFollowRedirects=false;c.connectTimeout=15000;c.readTimeout=30000;c.useCaches=false
-        try{if(c.responseCode==404){if(name=="manifest.json")throw NoDeltaAvailable();throw FileNotFoundException()};require(c.responseCode==200);return c.inputStream.use(read)}
-        finally{c.disconnect()}
+    @Suppress("DEPRECATION")
+    private fun incoming(i:Intent):Uri?=when(i.action){
+        Intent.ACTION_VIEW->i.data
+        Intent.ACTION_SEND->if(android.os.Build.VERSION.SDK_INT>=33)i.getParcelableExtra(Intent.EXTRA_STREAM,Uri::class.java) else i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+        else->null
     }
-    private class NoDeltaAvailable:IOException()
-    private fun checkRemote(){
-        runTask("جارٍ التحقق من القناة الجزئية…"){
-            remoteManifest=null
-            val m=try{remote("manifest.json"){i->val b=ByteArrayOutputStream();NativeDeltaCodec.copyBounded(i,b,16384);JSONObject(b.toString("UTF-8"))}}catch(_:NoDeltaAvailable){return@runTask "✓ لا يوجد تحديث جزئي جديد حالياً. نسختك تعمل بصورة طبيعية."}
-            NativeDeltaManifest.verify(m,build,System.currentTimeMillis())
-            val base=File(applicationInfo.sourceDir)
-            require(applicationInfo.splitSourceDirs.isNullOrEmpty()&&base.length()==m.getLong("baseSize")&&NativeDeltaCodec.hash(base)==m.getString("baseSha256"))
-            remoteManifest=m
-            "تحديث جزئي متاح · B"+m.getLong("targetBuild")+"\nحجم الفرق: "+String.format(java.util.Locale.US,"%.2f",m.getLong("patchSize")/1048576.0)+" ميگابايت. اضغط تحميل."
-        }
-    }
-    override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
-        super.onActivityResult(requestCode,resultCode,data)
-        if(requestCode==1561&&resultCode==RESULT_OK){val uri=data?.data?:return
-            runTask("جارٍ فحص الحزمة وإعادة تكوين APK…"){prepare(null){out->contentResolver.openInputStream(uri)!!.use{NativeDeltaCodec.copyBounded(it,out,NativeDeltaCodec.MAX_PATCH+16400)}}}
-        }
-    }
+    private fun showError(s:String){busy=false;progress.visibility=View.GONE;install.visibility=View.GONE;result.text=s}
     private fun prepare(expected:JSONObject?,get:(OutputStream)->Unit):String{
-        require(allowed());ready=null
+        require(allowed());ready=null;expiresAt=0
         val work=File(dir,"work-"+java.util.UUID.randomUUID()).apply{require(mkdirs())}
         val bundle=File(work,"bundle");val ops=File(work,"ops");val output=File(work,"target.apk")
         try{
@@ -114,8 +100,8 @@ class NativeDeltaActivity:Activity(){
             verifyApk(output,m.getLong("targetBuild"))
             val installDir=File(dir,"install").apply{mkdirs()}
             val apk=File(installDir,"verified-"+java.util.UUID.randomUUID()+".apk")
-            require(output.renameTo(apk));ready=apk
-            return "✓ تم التحقق من الحزمة والتوقيع. البناء الجديد B"+m.getLong("targetBuild")+". اضغط تثبيت التحديث."
+            require(output.renameTo(apk));expiresAt=m.getLong("expiresAt");ready=apk
+            return "✓ تم التحقق من الحزمة والتوقيع. البناء الجديد B"+m.getLong("targetBuild")+". جاهز للتثبيت."
         }finally{work.deleteRecursively()}
     }
     @Suppress("DEPRECATION")
@@ -130,16 +116,30 @@ class NativeDeltaActivity:Activity(){
         val next=if(android.os.Build.VERSION.SDK_INT>=28)candidate.signingInfo?.apkContentsSigners else candidate.signatures
         require(!old.isNullOrEmpty()&&!next.isNullOrEmpty()&&old.toSet()==next.toSet()){"APK signer mismatch"}
     }
+
     private fun installReady(){
         val apk=ready?.takeIf{it.isFile}?:return
-        if(!allowed())return
+        if(busy||!allowed()||offeredInstaller)return
+        if(System.currentTimeMillis()>=expiresAt){showError("انتهت صلاحية ملف التحديث. اطلب ملفاً حديثاً.");return}
         if(!packageManager.canRequestPackageInstalls()){
-            result.text="اسمح بتثبيت التطبيقات من هذا المصدر، ثم ارجع واضغط تثبيت."
-            startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+packageName)));return
+            result.text="للمرة الأولى فقط، اسمح بتثبيت تحديثات أوقات الصلاة من هذا المصدر."
+            try{startActivityForResult(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+packageName)),1571)}
+            catch(_:Exception){result.text="اسمح بالتثبيت من إعدادات الهاتف ثم اضغط متابعة."}
+            return
         }
         val uri=FileProvider.getUriForFile(this,packageName+".native-delta",apk)
-        try{startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))}
-        catch(_:Exception){result.text="تعذر فتح مثبت Android. لم تتغير النسخة الحالية."}
+        try{
+            offeredInstaller=true
+            startActivityForResult(Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),1572)
+        }catch(_:Exception){offeredInstaller=false;result.text="تعذر فتح مثبت Android. لم تتغير النسخة الحالية."}
+    }
+    override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
+        super.onActivityResult(requestCode,resultCode,data)
+        if(requestCode==1571){
+            if(packageManager.canRequestPackageInstalls())installReady()
+            else result.text="لم يُمنح إذن التثبيت. يمكنك المتابعة أو إغلاق النافذة."
+        }
+        if(requestCode==1572){offeredInstaller=false;result.text="إذا لم يتم التثبيت، يمكنك المحاولة مجدداً أو الإغلاق."}
     }
     override fun onDestroy(){worker.shutdown();super.onDestroy()}
 }
