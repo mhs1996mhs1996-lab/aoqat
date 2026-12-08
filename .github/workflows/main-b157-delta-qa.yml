@@ -20,7 +20,7 @@ jobs:
           python3 - <<'PY'
           import subprocess
           changed=subprocess.check_output(['git','diff','--name-only','070af0373d42f70af63c2a34a9008f71697bb5ff','HEAD'],text=True).splitlines()
-          assert set(changed)==set(["android-native/app/src/main/java/com/aoqat/calendar/NativeDeltaActivity.kt","android-native/app/build.gradle","android-native/prepare-production-b153.py",".github/workflows/main-b157-delta-qa.yml","android-native/app/src/release/AndroidManifest.xml","android-native/app/src/main/java/com/aoqat/calendar/MainActivity.kt","android-native/tools/NATIVE-DELTA.md","android-native/app/src/test/java/com/aoqat/calendar/NativeDeltaManifestTest.kt"]),changed
+          assert set(changed)==set(["android-native/app/src/main/java/com/aoqat/calendar/NativeDeltaActivity.kt","android-native/app/build.gradle","android-native/prepare-production-b153.py",".github/workflows/main-b157-delta-qa.yml","android-native/app/src/release/AndroidManifest.xml","android-native/app/src/main/java/com/aoqat/calendar/MainActivity.kt","android-native/tools/NATIVE-DELTA.md","android-native/app/src/test/java/com/aoqat/calendar/NativeDeltaManifestTest.kt","tests/prayer-alert-methods-browser.cjs"]),changed
           from pathlib import Path
           p=Path('android-native/app/src/main/java/com/aoqat/calendar')
           a=(p/'NativeDeltaActivity.kt').read_text()
