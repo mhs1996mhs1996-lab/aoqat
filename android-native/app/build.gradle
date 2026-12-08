@@ -35,8 +35,8 @@ android {
         applicationId 'com.aoqat.calendar'
         minSdk 26
         targetSdk 34
-        versionCode 155 // Main-only quiet settings and native deadline correction
-        versionName '2.13.4'
+        versionCode 156 // Main-only signed APK delta updater
+        versionName '2.13.5'
     }
 
     buildFeatures { buildConfig true }
@@ -133,6 +133,7 @@ tasks.register('syncWebAssets', Sync) {
         // Main-only packaging: import exactly the verified pilot UI, disable pilot controls.
         // No production signing keys in CI or repository. Never alter raw Quran or prayer data.
         exec { commandLine 'python3', file("$rootProject.projectDir/prepare-production-b153.py"), webAssetDir }
+        exec { commandLine 'python3', file("$rootProject.projectDir/prepare-production-b156-baseline.py"), webAssetDir }
     }
 }
 

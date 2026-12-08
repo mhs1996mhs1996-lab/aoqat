@@ -21,7 +21,7 @@ SNAPSHOT=PILOT/"files"
 SEQUENCE=22
 EXPECTED_SOURCE_REVISION="a4d9b9cb3256031ca7310b82d0b6d73bff6a365e1bd551a441e5b80e06916507"
 PILOT_MENU='...(((window.AndroidNative?.readOwnerPilotOtaState && window.AndroidNative.readOwnerPilotOtaState()) || (window.AndroidNative?.configureAdhan && (location.protocol==="file:" || location.hostname==="appassets.androidplatform.net"))) ? [["ownerPilotOta","🔄","تحديثات النسخة التجريبية"]] : [])'
-RELEASE_MENU="...[]"
+RELEASE_MENU='...(window.AndroidNative?.supportsNativeDelta?.()===true ? [["nativeDelta","⬇️","التحديث الجزئي للتطبيق"]] : [])'
 CONDITION_START='const PILOT_OTA_APK=!!(\n    (window.AndroidNative?.readOwnerPilotOtaState && window.AndroidNative.readOwnerPilotOtaState()) ||\n    (window.AndroidNative?.configureAdhan && (location.protocol==="file:"||location.hostname==="appassets.androidplatform.net"))\n  );'
 CONDITION_RELEASE='const PILOT_OTA_APK=false;'
 WELCOME_START='if(!PILOT_OTA_APK || !window.AndroidNative?.readOwnerPilotOtaState ||'
@@ -31,7 +31,7 @@ WELCOME_TIMER_RELEASE='if(!window.AndroidNative?.configureAdhan||pilotPrivacyWel
 OLD_KEY='pilotPrivacyWelcomeSeenV1'
 NEW_KEY='aoqatPrivacyWelcomeSeenV1'
 PILOT_ABOUT='أوقات الصلاة في الحويجة وضواحيها · التجريبي 2.12 (بناء 150)'
-PRODUCTION_ABOUT='أوقات الصلاة في الحويجة وضواحيها · النسخة الرئيسية 2.13.4 (بناء 155)'
+PRODUCTION_ABOUT='أوقات الصلاة في الحويجة وضواحيها · النسخة الرئيسية 2.13.5 (بناء 156)'
 PILOT_ABOUT_ACTION='النسخة التجريبية تستقبل تحديثات OTA الموقّعة تلقائياً عند اتصال التطبيق بالإنترنت.'
 PRODUCTION_ABOUT_ACTION='النسخة الرئيسية تستقبل تحديثات OTA الآمنة والموقّعة بعد اعتمادها ونشرها على القناة الرئيسية.'
 
@@ -78,6 +78,7 @@ def verify_approved_pilot():
 def produce_release_ui(data:bytes)->bytes:
     txt=data.decode("utf-8")
     txt=replace_one(txt,PILOT_MENU,RELEASE_MENU,"pilot navigation")
+    txt=replace_one(txt,'if(id==="ownerPilotOta"){pilotOtaView();return;}','if(id==="nativeDelta"){window.AndroidNative?.openNativeDelta?.();return;}if(id==="ownerPilotOta"){pilotOtaView();return;}',"main delta navigation")
     txt=replace_one(txt,CONDITION_START,CONDITION_RELEASE,"pilot OTA feature")
     txt=replace_one(txt,WELCOME_START,WELCOME_RELEASE,"privacy splash gate")
     txt=replace_one(txt,WELCOME_TIMER_START,WELCOME_TIMER_RELEASE,"privacy scheduler gate")
