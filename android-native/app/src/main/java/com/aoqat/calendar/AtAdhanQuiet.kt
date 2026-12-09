@@ -36,7 +36,8 @@ object AtAdhanQuiet {
                 "ADHAN_QUIET",now+15000L,PrayerTimes.Prayer(prayerId,prayerAt,false))
             return
         }
-        AdhanPlaybackService.activateQuiet(c,end,begin,managedWindow=true)
+        if(!AdhanPlaybackService.activateQuiet(c,end,begin,preserveUserDnd=true,managedWindow=true) && now+15000L<end)
+            AdhanSchedule.alarm(c,60790+PrayerTimes.ids.indexOf(prayerId),"ADHAN_QUIET",now+15000L,PrayerTimes.Prayer(prayerId,prayerAt,false))
     }
 
     fun ownsActiveRinger(c: Context, prayerId: String, prayerAt: Long): Boolean {

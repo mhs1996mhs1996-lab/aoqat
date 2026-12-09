@@ -1,0 +1,69 @@
+name: Main B160 quiet owner QA
+on:
+  push:
+    branches: [test/main-b160-quiet-native-feed-20261209]
+permissions:
+  contents: read
+jobs:
+  qa:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - name: Scope and regression checks
+        run: |
+          python3 security/check-no-private-keys.py
+          python3 security/check-sacred-content.py
+          node tests/main-b155-quiet-controls.test.cjs
+          python3 tests/native-delta-generator-check.py
+          python3 - <<'PY'
+          import subprocess
+          changed=subprocess.check_output(['git','diff','--name-only','928aadbef77427c5355298d4ca5e9e1b5c9e61b2','HEAD'],text=True).splitlines()
+          assert set(changed)==set(["android-native/app/src/main/java/com/aoqat/calendar/AdhanPlaybackService.kt","android-native/app/src/main/java/com/aoqat/calendar/AdhanSchedule.kt","android-native/app/src/main/java/com/aoqat/calendar/AtAdhanQuiet.kt","android-native/app/src/main/java/com/aoqat/calendar/MainActivity.kt","android-native/app/build.gradle","android-native/prepare-production-b153.py","android-native/app/src/test/java/com/aoqat/calendar/B160QuietTest.kt",".github/workflows/main-b160-quiet-native-feed-qa.yml"]),changed
+          from pathlib import Path
+          p=Path('android-native/app/src/main/java/com/aoqat/calendar/')
+          s=(p/'AdhanPlaybackService.kt').read_text()
+          assert 'config.optInt("afterSilent"' not in s
+          assert 'nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_NONE)' not in s
+          assert 'nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL)' not in s
+          assert 'scheduleSoundRecovery(c,until,true)' in s
+          q=(p/'AdhanSchedule.kt').read_text()
+          assert 'IQAMA_QUIET_BACKUP' in q and 'RESTORE_SOUND_BACKUP' in q
+          from pathlib import Path
+          p=Path('android-native/app/src/main/java/com/aoqat/calendar')
+          a=(p/'NativeDeltaActivity.kt').read_text()
+          assert 'Intent.ACTION_SEND' in a and 'Intent.ACTION_VIEW' in a and 'canRequestPackageInstalls()' in a and 'verifyApk(output' in a and 'old.toSet()==next.toSet()' in a
+          assert 'BuildConfig.BUILD_TYPE=="release"' in a and '!BuildConfig.OWNER_PILOT_ENABLED' in a
+          assert 'ACTION_VIEW' in a and 'FLAG_GRANT_READ_URI_PERMISSION' in a
+          assert 'DexClassLoader' not in a and 'Runtime.exec' not in a
+          assert 'REQUEST_INSTALL_PACKAGES' not in Path('android-native/app/src/main/AndroidManifest.xml').read_text()
+          assert 'REQUEST_INSTALL_PACKAGES' in Path('android-native/app/src/release/AndroidManifest.xml').read_text()
+          PY
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17'}
+      - uses: gradle/actions/setup-gradle@v4
+        with: {gradle-version: '8.9'}
+      - name: Native tests and main APK
+        run: gradle -p android-native --no-daemon :app:testDebugUnitTest :app:assembleRelease
+      - name: Verify actual main APK content and prepare SHA256
+        run: |
+          python3 - <<'PY'
+          import zipfile,json,hashlib
+          from pathlib import Path
+          p=Path('android-native/app/build/outputs/apk/release/app-release-unsigned.apk')
+          m=json.loads(Path('android-native/production-b155-ota2-baseline/manifest.json').read_text())
+          with zipfile.ZipFile(p) as z:
+              for name,h in m['files'].items():assert hashlib.sha256(z.read('assets/www/'+name)).hexdigest()==h,name
+              bundle=z.read('assets/www/js/apk-startup-bundle.js').decode()
+              assert 'النسخة الرئيسية 2.13.9 (بناء 160)' in bundle and 'openNativeDelta' not in bundle and 'supportsNativeDelta' not in bundle
+          PY
+          mkdir -p output
+          cp android-native/app/build/outputs/apk/release/app-release-unsigned.apk output/aoqat-main-b160-unsigned.apk
+          cd output
+          sha256sum aoqat-main-b160-unsigned.apk > aoqat-main-b160-unsigned.apk.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aoqat-main-b160-unsigned
+          path: output/
+          if-no-files-found: error

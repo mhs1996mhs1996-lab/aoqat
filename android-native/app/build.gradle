@@ -35,8 +35,8 @@ android {
         applicationId 'com.aoqat.calendar'
         minSdk 26
         targetSdk 34
-        versionCode 159 // Owner-only native delta roundtrip test
-        versionName '2.13.8'
+        versionCode 160 // Owner-only quiet test
+        versionName '2.13.9'
     }
 
     buildFeatures { buildConfig true }

@@ -87,7 +87,8 @@ object AdhanSchedule {
             for(id in PrayerTimes.ids)clean.put(id,minutes.optInt(id,if(key=="atAdhanSilent")10 else 0).coerceIn(0,120))
             current.put(key,JSONObject().put("enabled",enabled).put("minutes",clean))
         }
-        prefs(c).edit().putString("settings",current.toString()).apply()
+        current.remove("afterSilent")
+        prefs(c).edit().putString("settings",current.toString()).commit()
         val app=c.applicationContext
         quietRefresh?.cancel(false)
         quietRefresh=quietWorker.schedule({
@@ -105,13 +106,13 @@ object AdhanSchedule {
         }
         for((i,p) in PrayerTimes.events(c).withIndex())if(i<40&&!FridaySchedule.suppress(c,p.id,p.at)){
             AtAdhanQuiet.window(s,p.id,p.at)?.let{(start,end)->
-                if(end>now)queue(60700+i,"ADHAN_QUIET",maxOf(start,now+100L),p)
+                if(end>now){queue(60700+i,"ADHAN_QUIET",maxOf(start,now+100L),p);if(maxOf(start,now)+20000L<end)queue(61000+i,"ADHAN_QUIET_BACKUP",maxOf(start,now)+20000L,p)}
             }
             AfterIqamaQuiet.window(s,p.id,p.at,IqamaNativeScheduler.durations(c,p.id).beforeMinutes)?.let{(start,end)->
-                if(end>now)queue(60500+i,"IQAMA_QUIET",maxOf(start,now+100L),p)
+                if(end>now){queue(60500+i,"IQAMA_QUIET",maxOf(start,now+100L),p);if(maxOf(start,now)+20000L<end)queue(61100+i,"IQAMA_QUIET_BACKUP",maxOf(start,now)+20000L,p)}
             }
         }
-        for(i in 0..39)for((slot,action) in listOf(60700+i to "ADHAN_QUIET",60500+i to "IQAMA_QUIET"))
+        for(i in 0..39)for((slot,action) in listOf(60700+i to "ADHAN_QUIET",60500+i to "IQAMA_QUIET",61000+i to "ADHAN_QUIET_BACKUP",61100+i to "IQAMA_QUIET_BACKUP"))
             if((slot to action) !in wanted)cancel(c,slot,action)
         if(s.optJSONObject("atAdhanSilent")?.optBoolean("enabled")==true ||
             s.optJSONObject("afterIqamaSilent")?.optBoolean("enabled")==true)
@@ -133,11 +134,11 @@ object AdhanSchedule {
         // Permission-dependent features must never appear enabled when Android refuses them.
         // Keep quiet-mode preferences saved even before the user grants the system permission.
         synchronized(quietSettingsLock){
+            s.remove("afterSilent")
             if (s.optBoolean("enabled") && !enabled(c)) prefs(c).edit().putLong("enabledAt",System.currentTimeMillis()).apply()
-            prefs(c).edit().putString("settings", s.toString()).apply()
+            prefs(c).edit().putString("settings", s.toString()).commit()
         }
         if (!s.optBoolean("enabled") || s.optJSONObject("modes")?.optString(AdhanPlaybackService.activePrayerId)=="silent") c.stopService(Intent(c, AdhanPlaybackService::class.java))
-        if (s.optJSONObject("afterIqamaSilent")?.optBoolean("enabled")!=true && s.optJSONObject("atAdhanSilent")?.optBoolean("enabled")!=true && s.optInt("afterSilent",0)==0) AdhanPlaybackService.restoreRinger(c)
         schedule(c)
         IqamaNativeScheduler.scheduleCached(c)
         PrayerAlarm.schedule(c)
@@ -152,13 +153,26 @@ object AdhanSchedule {
         schedule(c); IqamaNativeScheduler.scheduleCached(c); PrayerAlarm.schedule(c); PrayerWidget.update(c); CommunityReminders.refresh(c)
         if (LockScreenPrayer.enabled(c)) LockScreenPrayer.showNow(c)
     }
+    fun scheduleSoundRecovery(c:Context,at:Long,exactRequired:Boolean):Boolean {
+        val am=c.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val exact=Build.VERSION.SDK_INT<31||am.canScheduleExactAlarms()
+        if(exactRequired&&!exact)return false
+        return try{
+            val pi=PendingIntent.getBroadcast(c,60403,Intent(c,AdhanReceiver::class.java).setAction("RESTORE_SOUND"),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            if(exact)alarm(c,60403,"RESTORE_SOUND",at)
+            else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,pi)
+            val backup=PendingIntent.getBroadcast(c,60404,Intent(c,AdhanReceiver::class.java).setAction("RESTORE_SOUND_BACKUP"),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at+20000L,backup)
+            true
+        }catch(_:Exception){false}
+    }
     fun alarm(c: Context, id: Int, action: String, at: Long, prayer: PrayerTimes.Prayer? = null) {
         val am = c.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         if (Build.VERSION.SDK_INT >= 31 && !am.canScheduleExactAlarms()) return
         val intent = Intent(c, AdhanReceiver::class.java).setAction(action)
         prayer?.let { intent.putExtra("prayerId", it.id).putExtra("prayerAt", it.at).putExtra("friday", it.friday) }
         val pi = PendingIntent.getBroadcast(c, id, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        if (action in listOf("PLAY","VERIFY_DUE","PREWARM","IQAMA_QUIET","ADHAN_QUIET","RESTORE_SOUND")) {
+        if (action in listOf("PLAY","VERIFY_DUE","PREWARM","IQAMA_QUIET","ADHAN_QUIET","ADHAN_QUIET_BACKUP","IQAMA_QUIET_BACKUP","RESTORE_SOUND")) {
             val show = PendingIntent.getActivity(c, id, Intent(c, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
             am.setAlarmClock(AlarmManager.AlarmClockInfo(at, show), pi)
         } else am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
@@ -176,10 +190,10 @@ object AdhanSchedule {
         fun queue(slot:Int,action:String,at:Long,p:PrayerTimes.Prayer){wanted.add(slot to action);alarm(c,slot,action,at,p)}
         for ((i,p) in events.withIndex()) if (i < 40 && !FridaySchedule.suppress(c,p.id,p.at)) {
             AtAdhanQuiet.window(s,p.id,p.at)?.let { (start,end) ->
-                if(end>now) queue(60700+i,"ADHAN_QUIET",maxOf(start,now+100),p)
+                if(end>now){queue(60700+i,"ADHAN_QUIET",maxOf(start,now+100),p);if(maxOf(start,now)+20000L<end)queue(61000+i,"ADHAN_QUIET_BACKUP",maxOf(start,now)+20000L,p)}
             }
             AfterIqamaQuiet.window(s,p.id,p.at,IqamaNativeScheduler.durations(c,p.id).beforeMinutes,IqamaNativeScheduler.durations(c,p.id).afterMinutes)?.let { (start,end) ->
-                if (end>now) queue(60500+i,"IQAMA_QUIET",maxOf(start,now+100),p)
+                if(end>now){queue(60500+i,"IQAMA_QUIET",maxOf(start,now+100),p);if(maxOf(start,now)+20000L<end)queue(61100+i,"IQAMA_QUIET_BACKUP",maxOf(start,now)+20000L,p)}
             }
             if (!s.optBoolean("enabled", false)) continue
             val mode = s.optJSONObject("modes")?.optString(p.id, "sound") ?: "sound"
@@ -199,12 +213,13 @@ object AdhanSchedule {
             val suhoor = s.optInt("suhoor",0).coerceIn(0,120)*60000L
             if (p.id == "fajr" && suhoor > 0 && p.at-suhoor > now) queue( 60200+i, "SUHOOR", p.at-suhoor, p)
         }
-        for(i in 0..39)for((slot,action) in listOf(60000+i to "PLAY",60600+i to "VERIFY_DUE",60800+i to "PREWARM",60100+i to "REMINDER",60200+i to "SUHOOR",60500+i to "IQAMA_QUIET",60700+i to "ADHAN_QUIET"))if((slot to action) !in wanted)cancel(c,slot,action)
+        for(i in 0..39)for((slot,action) in listOf(60000+i to "PLAY",60600+i to "VERIFY_DUE",60800+i to "PREWARM",60100+i to "REMINDER",60200+i to "SUHOOR",60500+i to "IQAMA_QUIET",60700+i to "ADHAN_QUIET",61000+i to "ADHAN_QUIET_BACKUP",61100+i to "IQAMA_QUIET_BACKUP"))if((slot to action) !in wanted)cancel(c,slot,action)
         cancel(c, 60300, "NEXT")
         events.firstOrNull { it.at > now }?.let { if (s.optBoolean("persistent") || LockScreenPrayer.enabled(c) || PrayerWidget.exists(c)) alarm(c,60300,"NEXT",it.at+1000) }
         cancel(c,60301,"REFRESH")
         if (s.optBoolean("enabled") || s.optJSONObject("afterIqamaSilent")?.optBoolean("enabled")==true || s.optJSONObject("atAdhanSilent")?.optBoolean("enabled")==true || s.optJSONObject("friday")?.optBoolean("enabled")==true || s.optBoolean("persistent") || LockScreenPrayer.enabled(c) || PrayerWidget.exists(c)) alarm(c,60301,"REFRESH",LocalDate.now().plusDays(1).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli())
         if (LockScreenPrayer.enabled(c)) LockScreenIqamaBoundaryReceiver.schedule(c)
+        reconcileQuiet(c)
     }
 }
 class AdhanReceiver : BroadcastReceiver() {
@@ -254,9 +269,9 @@ class AdhanReceiver : BroadcastReceiver() {
                 nm.notify(if(intent.action=="SUHOOR")60402 else 60401,n.build())
                 PhoneScreenAlerts.pulse(c)
             }
-            "IQAMA_QUIET" -> AfterIqamaQuiet.start(c,intent.getStringExtra("prayerId") ?: return,intent.getLongExtra("prayerAt",0))
-            "ADHAN_QUIET" -> AtAdhanQuiet.start(c,intent.getStringExtra("prayerId") ?: return,intent.getLongExtra("prayerAt",0))
-            "RESTORE_SOUND" -> AdhanPlaybackService.restoreRingerIfExpired(c)
+            "IQAMA_QUIET", "IQAMA_QUIET_BACKUP" -> AfterIqamaQuiet.start(c,intent.getStringExtra("prayerId") ?: return,intent.getLongExtra("prayerAt",0))
+            "ADHAN_QUIET", "ADHAN_QUIET_BACKUP" -> AtAdhanQuiet.start(c,intent.getStringExtra("prayerId") ?: return,intent.getLongExtra("prayerAt",0))
+            "RESTORE_SOUND", "RESTORE_SOUND_BACKUP" -> AdhanPlaybackService.restoreRingerIfExpired(c)
             "REFRESH" -> {
                 AdhanSchedule.schedule(c)
                 if(LockScreenPrayer.enabled(c) && LockScreenPrayer.notificationsAllowed(c))

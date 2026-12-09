@@ -901,14 +901,20 @@ class MainActivity : Activity() {
         @JavascriptInterface fun readAdhanSettings(): String = AdhanSchedule.settings(this@MainActivity).toString()
         @JavascriptInterface fun configureQuietSettings(json:String):Boolean {
             val newlyEnabled=AdhanSchedule.configureQuiet(this@MainActivity,json) ?: return false
-            if(newlyEnabled) runOnUiThread { requestExactAlarmAccessIfNeeded() }
+            if(newlyEnabled) runOnUiThread {
+                val nm=getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+                val clock=getSystemService(ALARM_SERVICE) as AlarmManager
+                if(Build.VERSION.SDK_INT>=31&&!clock.canScheduleExactAlarms())requestExactAlarmAccessIfNeeded()
+                else if(!nm.isNotificationPolicyAccessGranted)startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+                else requestIqamaBackgroundAccessIfNeeded(forAdhan=true)
+            }
             return true
         }
         @JavascriptInterface fun configureAdhan(json: String) { runOnUiThread {
             try {
                 val settings=org.json.JSONObject(json)
                 if(settings.optBoolean("enabled") || settings.optJSONObject("friday")?.optBoolean("enabled")==true || settings.optBoolean("persistent") || settings.optJSONObject("afterIqamaSilent")?.optBoolean("enabled")==true || settings.optJSONObject("atAdhanSilent")?.optBoolean("enabled")==true) { requestNotificationPermissionIfNeeded(); requestExactAlarmAccessIfNeeded() }
-                if((settings.optInt("afterSilent")>0 || settings.optJSONObject("afterIqamaSilent")?.optBoolean("enabled")==true || settings.optJSONObject("atAdhanSilent")?.optBoolean("enabled")==true) && !(getSystemService(NOTIFICATION_SERVICE) as NotificationManager).isNotificationPolicyAccessGranted) {
+                if((settings.optJSONObject("afterIqamaSilent")?.optBoolean("enabled")==true || settings.optJSONObject("atAdhanSilent")?.optBoolean("enabled")==true) && !(getSystemService(NOTIFICATION_SERVICE) as NotificationManager).isNotificationPolicyAccessGranted) {
                     // Keep the user's chosen quiet durations: missing permission is temporary.
                     // Do not silently erase the enabled switch before the user returns from Settings.
                     startActivity(Intent(android.provider.Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
