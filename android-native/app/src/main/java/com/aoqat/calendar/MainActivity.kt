@@ -436,6 +436,7 @@ class MainActivity : Activity() {
         super.onResume()
         // Recheck at each foreground entry, subject to the five-minute throttle.
         if (::webUpdates.isInitialized) webUpdates.check()
+        NativeDeltaFeed.check(this)
         if (BuildConfig.OWNER_PILOT_ENABLED) {
             ownerPilotOtaHandler.removeCallbacks(ownerPilotOtaPoll)
             ownerPilotOtaHandler.postDelayed(ownerPilotOtaPoll, WebUpdates.MIN_CHECK_INTERVAL_MS)

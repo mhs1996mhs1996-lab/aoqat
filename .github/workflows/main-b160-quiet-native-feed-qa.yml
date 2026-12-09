@@ -1,4 +1,4 @@
-name: Main B160 quiet owner QA
+name: Main B160 quiet and signed native feed QA
 on:
   push:
     branches: [test/main-b160-quiet-native-feed-20261209]
@@ -20,7 +20,7 @@ jobs:
           python3 - <<'PY'
           import subprocess
           changed=subprocess.check_output(['git','diff','--name-only','928aadbef77427c5355298d4ca5e9e1b5c9e61b2','HEAD'],text=True).splitlines()
-          assert set(changed)==set(["android-native/app/src/main/java/com/aoqat/calendar/AdhanPlaybackService.kt","android-native/app/src/main/java/com/aoqat/calendar/AdhanSchedule.kt","android-native/app/src/main/java/com/aoqat/calendar/AtAdhanQuiet.kt","android-native/app/src/main/java/com/aoqat/calendar/MainActivity.kt","android-native/app/build.gradle","android-native/prepare-production-b153.py","android-native/app/src/test/java/com/aoqat/calendar/B160QuietTest.kt",".github/workflows/main-b160-quiet-native-feed-qa.yml"]),changed
+          assert set(changed)==set(["android-native/app/src/main/java/com/aoqat/calendar/AdhanPlaybackService.kt","android-native/app/src/main/java/com/aoqat/calendar/AdhanSchedule.kt","android-native/app/src/main/java/com/aoqat/calendar/AtAdhanQuiet.kt","android-native/app/src/main/java/com/aoqat/calendar/MainActivity.kt","android-native/app/build.gradle","android-native/prepare-production-b153.py","android-native/app/src/test/java/com/aoqat/calendar/B160QuietTest.kt",".github/workflows/main-b160-quiet-native-feed-qa.yml","android-native/app/src/main/java/com/aoqat/calendar/NativeDeltaActivity.kt","android-native/app/src/main/java/com/aoqat/calendar/NativeDeltaFeed.kt","android-native/app/src/test/java/com/aoqat/calendar/NativeDeltaFeedTest.kt"]),changed
           from pathlib import Path
           p=Path('android-native/app/src/main/java/com/aoqat/calendar/')
           s=(p/'AdhanPlaybackService.kt').read_text()
@@ -28,6 +28,8 @@ jobs:
           assert 'nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_NONE)' not in s
           assert 'nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL)' not in s
           assert 'scheduleSoundRecovery(c,until,true)' in s
+          feed=(p/'NativeDeltaFeed.kt').read_text()
+          assert 'production-delta/android-updates/native-delta' in feed and 'NativeDeltaManifest.verify' in feed and 'instanceFollowRedirects=false' in feed
           q=(p/'AdhanSchedule.kt').read_text()
           assert 'IQAMA_QUIET_BACKUP' in q and 'RESTORE_SOUND_BACKUP' in q
           from pathlib import Path

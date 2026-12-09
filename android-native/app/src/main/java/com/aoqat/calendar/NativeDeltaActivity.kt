@@ -43,9 +43,11 @@ class NativeDeltaActivity:Activity(){
         install=Button(this).apply{text="متابعة التحديث";isAllCaps=false;visibility=View.GONE;setOnClickListener{installReady()}}
         val close=Button(this).apply{text="إغلاق";isAllCaps=false;setOnClickListener{finish()}}
         panel.addView(install);panel.addView(close);setContentView(panel)
-        if(saved!=null){showError("أعد فتح ملف التحديث من مدير الملفات.");return}
+        if(saved!=null){showError("أعد فتح التحديث من التطبيق أو مدير الملفات.");return}
+        val online=intent.action==NativeDeltaFeed.ACTION
         val uri=try{incoming(intent)}catch(_:Exception){null}
-        if(uri==null){showError("افتح ملف تحديث .aqd أو شاركه مع أوقات الصلاة.");return}
+        if(!online&&uri==null){showError("افتح ملف تحديث .aqd أو شاركه مع أوقات الصلاة.");return}
+        if(online&&!NativeDeltaFeed.allowed(this)){finish();return}
         if(!processing.compareAndSet(false,true)){showError("هناك تحديث قيد الفحص بالفعل.");return}
         busy=true
         worker.execute{
@@ -53,14 +55,19 @@ class NativeDeltaActivity:Activity(){
                 val cutoff=System.currentTimeMillis()-86400000L
                 dir.listFiles()?.filter{it.name.startsWith("work-")&&it.lastModified()<cutoff}?.forEach{it.deleteRecursively()}
                 File(dir,"install").listFiles()?.filter{it.name.startsWith("verified-")&&it.lastModified()<cutoff}?.forEach{it.delete()}
-                require(uri.scheme=="content" && uri.authority!=null && uri.authority!=packageName && !uri.authority!!.startsWith(packageName+"."))
+                val msg=if(online){
+                    val m=NativeDeltaFeed.manifest(build)
+                    prepare(m){out->NativeDeltaFeed.download(build,m,out)}
+                }else{
+                require(uri!=null && uri.scheme=="content" && uri.authority!=null && uri.authority!=packageName && !uri.authority!!.startsWith(packageName+"."))
                 val named=try{contentResolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use{if(it.moveToFirst())it.getString(0) else null}}catch(_:Exception){null}
                 val mime=intent.type
                 if(mime!="application/vnd.aoqat.delta"&&mime!="application/x-aoqat-delta"){
                     require(named?.endsWith(".aqd",ignoreCase=true)==true||uri.path?.endsWith(".aqd",ignoreCase=true)==true)
                 }
-                val msg=prepare(null){out->contentResolver.openInputStream(uri)!!.use{NativeDeltaCodec.copyBounded(it,out,NativeDeltaCodec.MAX_PATCH+16400)}}
-                runOnUiThread{if(!isFinishing&&!isDestroyed){busy=false;progress.visibility=View.GONE;result.text=msg;install.visibility=View.VISIBLE;installReady()}}
+                prepare(null){out->contentResolver.openInputStream(uri)!!.use{NativeDeltaCodec.copyBounded(it,out,NativeDeltaCodec.MAX_PATCH+16400)}}
+                }
+                runOnUiThread{if(!isFinishing&&!isDestroyed){busy=false;progress.visibility=View.GONE;result.text=msg;install.visibility=View.VISIBLE;if(!online)installReady()}}
             }catch(_:Exception){
                 runOnUiThread{if(!isFinishing&&!isDestroyed)showError("لم يتم تثبيت التحديث. تحقق من أن الملف أصلي ومخصص لهذا الإصدار ومن توفر المساحة. تطبيقك الحالي لم يتغير.")}
             }finally{processing.set(false)}

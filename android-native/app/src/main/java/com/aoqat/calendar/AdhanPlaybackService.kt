@@ -67,7 +67,9 @@ class AdhanPlaybackService : Service(), SensorEventListener {
             val p=c.getSharedPreferences("adhan_ringer",Context.MODE_PRIVATE)
             val manual=c.getSharedPreferences("adhan_quiet_manual",Context.MODE_PRIVATE)
             if(manual.getLong("until",0)>now)return true
+            if(p.getBoolean("changed",false)&&p.getLong("end",0)<=now)restoreRinger(c)
             val owned=p.getBoolean("changed",false)
+            if(owned&&p.getLong("end",0)<=now)return false
             if(owned && am.ringerMode!=AudioManager.RINGER_MODE_SILENT){
                 manual.edit().putLong("until",maxOf(end,p.getLong("end",0))).commit()
                 if(!p.getBoolean("dndApplied",false))p.edit().clear().commit()

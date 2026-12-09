@@ -159,7 +159,10 @@ object AdhanSchedule {
         if(exactRequired&&!exact)return false
         return try{
             val pi=PendingIntent.getBroadcast(c,60403,Intent(c,AdhanReceiver::class.java).setAction("RESTORE_SOUND"),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-            if(exact)alarm(c,60403,"RESTORE_SOUND",at)
+            if(exact){
+                val show=PendingIntent.getActivity(c,60403,Intent(c,MainActivity::class.java),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                am.setAlarmClock(AlarmManager.AlarmClockInfo(at,show),pi)
+            }
             else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,pi)
             val backup=PendingIntent.getBroadcast(c,60404,Intent(c,AdhanReceiver::class.java).setAction("RESTORE_SOUND_BACKUP"),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
             am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at+20000L,backup)
