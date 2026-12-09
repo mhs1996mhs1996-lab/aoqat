@@ -1,0 +1,67 @@
+name: Main B159 owner-only delta roundtrip QA
+on:
+  push:
+    branches: [test/main-b159-delta-roundtrip-20261209]
+permissions:
+  contents: read
+jobs:
+  qa:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - name: Scope and regression checks
+        run: |
+          python3 security/check-no-private-keys.py
+          python3 security/check-sacred-content.py
+          node tests/main-b155-quiet-controls.test.cjs
+          python3 tests/native-delta-generator-check.py
+          python3 - <<'PY'
+          import subprocess
+          changed=subprocess.check_output(['git','diff','--name-only','a5a7b1768d753a950011d5152f9bbea6c1d68453','HEAD'],text=True).splitlines()
+          assert set(changed)==set(["android-native/app/build.gradle","android-native/prepare-production-b153.py",".github/workflows/main-b159-delta-roundtrip-qa.yml"]),changed
+          from pathlib import Path
+          g=Path('android-native/app/build.gradle').read_text()
+          old=subprocess.check_output(['git','show','a5a7b1768d753a950011d5152f9bbea6c1d68453:android-native/app/build.gradle'],text=True)
+          assert g==old.replace('versionCode 158 // Owner-only native delta roundtrip test','versionCode 159 // Owner-only native delta roundtrip test').replace("versionName '2.13.7'","versionName '2.13.8'")
+          p=Path('android-native/prepare-production-b153.py').read_text()
+          old=subprocess.check_output(['git','show','a5a7b1768d753a950011d5152f9bbea6c1d68453:android-native/prepare-production-b153.py'],text=True)
+          assert p==old.replace('النسخة الرئيسية 2.13.7 (بناء 158)','النسخة الرئيسية 2.13.8 (بناء 159)')
+          from pathlib import Path
+          p=Path('android-native/app/src/main/java/com/aoqat/calendar')
+          a=(p/'NativeDeltaActivity.kt').read_text()
+          assert 'Intent.ACTION_SEND' in a and 'Intent.ACTION_VIEW' in a and 'canRequestPackageInstalls()' in a and 'verifyApk(output' in a and 'old.toSet()==next.toSet()' in a
+          assert 'BuildConfig.BUILD_TYPE=="release"' in a and '!BuildConfig.OWNER_PILOT_ENABLED' in a
+          assert 'ACTION_VIEW' in a and 'FLAG_GRANT_READ_URI_PERMISSION' in a
+          assert 'DexClassLoader' not in a and 'Runtime.exec' not in a
+          assert 'REQUEST_INSTALL_PACKAGES' not in Path('android-native/app/src/main/AndroidManifest.xml').read_text()
+          assert 'REQUEST_INSTALL_PACKAGES' in Path('android-native/app/src/release/AndroidManifest.xml').read_text()
+          PY
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17'}
+      - uses: gradle/actions/setup-gradle@v4
+        with: {gradle-version: '8.9'}
+      - name: Native tests and main APK
+        run: gradle -p android-native --no-daemon :app:testDebugUnitTest :app:assembleRelease
+      - name: Verify actual main APK content and prepare SHA256
+        run: |
+          python3 - <<'PY'
+          import zipfile,json,hashlib
+          from pathlib import Path
+          p=Path('android-native/app/build/outputs/apk/release/app-release-unsigned.apk')
+          m=json.loads(Path('android-native/production-b155-ota2-baseline/manifest.json').read_text())
+          with zipfile.ZipFile(p) as z:
+              for name,h in m['files'].items():assert hashlib.sha256(z.read('assets/www/'+name)).hexdigest()==h,name
+              bundle=z.read('assets/www/js/apk-startup-bundle.js').decode()
+              assert 'النسخة الرئيسية 2.13.8 (بناء 159)' in bundle and 'openNativeDelta' not in bundle and 'supportsNativeDelta' not in bundle
+          PY
+          mkdir -p output
+          cp android-native/app/build/outputs/apk/release/app-release-unsigned.apk output/aoqat-main-b159-unsigned.apk
+          cd output
+          sha256sum aoqat-main-b159-unsigned.apk > aoqat-main-b159-unsigned.apk.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aoqat-main-b159-unsigned
+          path: output/
+          if-no-files-found: error
