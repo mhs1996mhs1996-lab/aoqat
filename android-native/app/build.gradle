@@ -35,8 +35,8 @@ android {
         applicationId 'com.aoqat.calendar'
         minSdk 26
         targetSdk 34
-        versionCode 164 // Owner-only Muslim bag and duplicate footer fix
-        versionName '2.13.13'
+        versionCode 165 // Owner-only native update notification and recovery
+        versionName '2.13.14'
     }
 
     buildFeatures { buildConfig true }

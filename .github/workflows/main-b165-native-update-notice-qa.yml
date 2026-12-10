@@ -1,0 +1,105 @@
+name: Main B165 native update notice and small download QA
+on:
+  push:
+    branches: [test/main-b165-native-update-notice-20261210]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  qa:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - name: Scope and regression checks
+        run: |
+          python3 security/check-no-private-keys.py
+          python3 security/check-sacred-content.py
+          node tests/main-b155-quiet-controls.test.cjs
+          python3 tests/native-delta-generator-check.py
+          python3 - <<'PY'
+          import subprocess
+          base='682b1f25c18c439cce1052dd559f05709334ff7f'
+          changed=subprocess.check_output(['git','diff','--name-only',base,'HEAD'],text=True).splitlines()
+          assert set(changed)==set(["android-native/app/src/main/java/com/aoqat/calendar/NativeDeltaActivity.kt","android-native/app/src/main/java/com/aoqat/calendar/NativeDeltaFeed.kt","android-native/app/src/main/java/com/aoqat/calendar/NativeDeltaCodec.kt","android-native/app/src/release/AndroidManifest.xml","android-native/app/build.gradle","android-native/prepare-production-b153.py","android-native/app/src/main/java/com/aoqat/calendar/NativeDeltaNotice.kt","android-native/app/src/main/java/com/aoqat/calendar/NativeDeltaNoticeJob.kt","android-native/app/src/main/java/com/aoqat/calendar/NativeDeltaProgress.kt","android-native/app/src/test/java/com/aoqat/calendar/B165NativeUpdateTest.kt",".github/workflows/main-b165-native-update-notice-qa.yml","tools/unsigned-b164-b165-rebuild.py"]),changed
+          from pathlib import Path
+          root=Path('android-native/app/src/main/java/com/aoqat/calendar/')
+          act=(root/'NativeDeltaActivity.kt').read_text()
+          feed=(root/'NativeDeltaFeed.kt').read_text()
+          assert 'NativeDeltaManifest.verify(manifest,build' in act
+          assert 'NativeDeltaCodec.hash(base)' in act and 'NativeDeltaCodec.hash(output)' in act
+          assert 'old.toSet()==next.toSet()' in act and 'candidate.packageName==packageName' in act
+          assert 'digest.digest().joinToString' in act and 'patchSha256' in act
+          assert 'if(!packageManager.canRequestPackageInstalls())' in act
+          assert 'production-delta/android-updates/native-delta/build-' in feed
+          assert 'NativeDeltaNotice.schedule(a)' in feed
+          assert 'setRequiredNetworkType' in (root/'NativeDeltaNotice.kt').read_text()
+          assert 'android.permission.BIND_JOB_SERVICE' in Path('android-native/app/src/release/AndroidManifest.xml').read_text()
+          PY
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17'}
+      - uses: gradle/actions/setup-gradle@v4
+        with: {gradle-version: '8.9'}
+      - name: Native tests and main APK
+        run: gradle -p android-native --no-daemon :app:testDebugUnitTest :app:assembleRelease
+      - name: Verify actual main APK content and prepare SHA256
+        run: |
+          python3 - <<'PY'
+          import zipfile,json,hashlib
+          from pathlib import Path
+          p=Path('android-native/app/build/outputs/apk/release/app-release-unsigned.apk')
+          m=json.loads(Path('android-native/production-b155-ota2-baseline/manifest.json').read_text())
+          with zipfile.ZipFile(p) as z:
+              for name,h in m['files'].items():assert hashlib.sha256(z.read('assets/www/'+name)).hexdigest()==h,name
+              bundle=z.read('assets/www/js/apk-startup-bundle.js').decode()
+              assert 'النسخة الرئيسية 2.13.14 (بناء 165)' in bundle and 'openNativeDelta' not in bundle and 'supportsNativeDelta' not in bundle
+          PY
+          node tests/main-b163-calendar-help.test.cjs android-native/app/src/main/assets/www/js/settings-help-live.js
+          node tests/main-b164-bag-footer.test.cjs android-native/app/src/main/assets/www/js
+          mkdir -p output
+          cp android-native/app/build/outputs/apk/release/app-release-unsigned.apk output/aoqat-main-b165-unsigned.apk
+          cd output
+          sha256sum aoqat-main-b165-unsigned.apk > aoqat-main-b165-unsigned.apk.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aoqat-main-b165-unsigned
+          path: output/
+          if-no-files-found: error
+
+  small-download:
+    needs: qa
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: aoqat-main-b164-unsigned
+          run-id: 48616747440
+          github-token: ${{ github.token }}
+          path: old
+      - uses: actions/download-artifact@v4
+        with:
+          name: aoqat-main-b165-unsigned
+          path: new
+      - name: Verify exact packaged web changes and native regression
+        run: |
+          python3 - <<'PY'
+          import zipfile
+          with zipfile.ZipFile('old/aoqat-main-b164-unsigned.apk') as a,zipfile.ZipFile('new/aoqat-main-b165-unsigned.apk') as b:
+              prefix='assets/www/'
+              aa={n for n in a.namelist() if n.startswith(prefix)}
+              bb={n for n in b.namelist() if n.startswith(prefix)}
+              assert aa==bb,aa^bb
+              changed={n for n in aa if a.read(n)!=b.read(n)}
+              assert changed=={prefix+'js/web-menu-order.js',prefix+'js/apk-startup-bundle.js'},changed
+              for n in changed:
+                  assert a.read(n).decode().replace('2.13.13 (بناء 164)','2.13.14 (بناء 165)')==b.read(n).decode()
+          PY
+      - name: Build and verify byte-exact local reconstruction
+        run: python3 tools/unsigned-b164-b165-rebuild.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aoqat-b164-b165-small-unsigned-rebuild
+          path: output/
+          if-no-files-found: error

@@ -3,6 +3,8 @@ package com.aoqat.calendar
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
+import android.content.Context
+import java.io.IOException
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.OutputStream
@@ -17,19 +19,18 @@ internal object NativeDeltaFeed {
     private val worker=Executors.newSingleThreadExecutor()
     private val checking=AtomicBoolean(false)
     @Volatile private var lastCheck=0L
-    @Volatile private var offered=0L
-    fun allowed(a:Activity)=!BuildConfig.OWNER_PILOT_ENABLED && BuildConfig.BUILD_TYPE=="release" && a.packageName=="com.aoqat.calendar"
+    fun allowed(a:Context)=!BuildConfig.OWNER_PILOT_ENABLED && BuildConfig.BUILD_TYPE=="release" && a.packageName=="com.aoqat.calendar"
     internal fun path(build:Int,file:String):String {
         require(build>=160 && file in listOf("manifest.json","patch.aqd"))
         return "https://raw.githubusercontent.com/mhs1996mhs1996-lab/aoqat/production-delta/android-updates/native-delta/build-$build/$file"
     }
-    private fun read(build:Int,file:String,out:OutputStream,max:Long):Long {
+    private fun read(build:Int,file:String,out:OutputStream,max:Long,progress:(Long)->Unit={}):Long {
         val c=URL(path(build,file)).openConnection() as HttpsURLConnection
-        c.instanceFollowRedirects=false;c.connectTimeout=10000;c.readTimeout=15000;c.useCaches=false
+        c.instanceFollowRedirects=false;c.connectTimeout=10000;c.readTimeout=30000;c.useCaches=false
         try{
-            require(c.responseCode==200)
+            if(c.responseCode!=200)throw IOException("HTTP "+c.responseCode)
             require(c.contentLengthLong<0 || c.contentLengthLong<=max)
-            return c.inputStream.use{NativeDeltaCodec.copyBounded(it,out,max)}
+            return c.inputStream.use{NativeDeltaCodec.copyBounded(it,out,max,progress)}
         }finally{c.disconnect()}
     }
     fun manifest(build:Int):JSONObject {
@@ -39,26 +40,38 @@ internal object NativeDeltaFeed {
         NativeDeltaManifest.verify(m,build,System.currentTimeMillis())
         return m
     }
-    fun download(build:Int,m:JSONObject,out:OutputStream) {
+    fun download(build:Int,m:JSONObject,out:OutputStream,progress:(Long)->Unit={}) {
         NativeDeltaManifest.verify(m,build,System.currentTimeMillis())
-        read(build,"patch.aqd",out,m.getLong("patchSize")+16400L)
+        read(build,"patch.aqd",out,m.getLong("patchSize")+16400L,progress)
+    }
+    fun compatible(c:Context):JSONObject {
+        require(allowed(c))
+        val build=c.packageManager.getPackageInfo(c.packageName,0).versionCode
+        val m=manifest(build)
+        val apk=java.io.File(c.applicationInfo.sourceDir)
+        require(c.applicationInfo.splitSourceDirs.isNullOrEmpty() && apk.length()==m.getLong("baseSize") && NativeDeltaCodec.hash(apk)==m.getString("baseSha256"))
+        return m
     }
     fun check(a:Activity){
         if(!allowed(a))return
-        val build=a.packageManager.getPackageInfo(a.packageName,0).versionCode
+        NativeDeltaNotice.schedule(a)
+        NativeDeltaNotice.clearObsolete(a)
         val now=android.os.SystemClock.elapsedRealtime()
         if(lastCheck!=0L && now-lastCheck<300000L)return
         if(!checking.compareAndSet(false,true))return
         lastCheck=now
         worker.execute{
             try{
-                val m=manifest(build)
-                val apk=java.io.File(a.applicationInfo.sourceDir)
-                require(a.applicationInfo.splitSourceDirs.isNullOrEmpty() && apk.length()==m.getLong("baseSize") && NativeDeltaCodec.hash(apk)==m.getString("baseSha256"))
-                val target=m.getLong("targetBuild")
+                val m=compatible(a)
+                NativeDeltaNotice.post(a,m)
                 a.runOnUiThread{
-                    if(!a.isFinishing&&!a.isDestroyed&&a.hasWindowFocus()&&offered!=target){
-                        offered=target
+                    fun offer(attempt:Int){
+                        if(a.isFinishing||a.isDestroyed||m.getLong("expiresAt")<=System.currentTimeMillis())return
+                        if(!a.hasWindowFocus()){
+                            if(attempt<8)a.window.decorView.postDelayed({offer(attempt+1)},500)
+                            return
+                        }
+                        val target=m.getLong("targetBuild")
                         val size=String.format(java.util.Locale.US,"%.2f",m.getLong("patchSize")/1000000.0)
                         AlertDialog.Builder(a).setTitle("يتوفر تحديث جديد")
                             .setMessage("بناء B$target — تحديث تفاضلي بحجم $size ميگابايت تقريباً.")
@@ -66,6 +79,7 @@ internal object NativeDeltaFeed {
                             .setPositiveButton("تحديث الآن"){_,_->a.startActivity(Intent(a,NativeDeltaActivity::class.java).setAction(ACTION))}
                             .show()
                     }
+                    offer(0)
                 }
             }catch(_:Exception){}finally{checking.set(false)}
         }

@@ -12,6 +12,8 @@ import android.widget.*
 import androidx.core.content.FileProvider
 import org.json.JSONObject
 import java.io.*
+import java.security.DigestOutputStream
+import java.security.MessageDigest
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -20,6 +22,13 @@ class NativeDeltaActivity:Activity(){
     private lateinit var result:TextView
     private lateinit var install:Button
     private lateinit var progress:ProgressBar
+    private lateinit var retry:Button
+    private var online=false
+    private var inputUri:Uri?=null
+    @Volatile private var stageCode="U01"
+    @Volatile private var stageText="فحص بيانات التحديث"
+    private var lastProgress=-1
+    private var lastPaint=0L
     private val worker=Executors.newSingleThreadExecutor()
     private var busy=false
     @Volatile private var ready:File?=null
@@ -38,40 +47,67 @@ class NativeDeltaActivity:Activity(){
         val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;layoutDirection=View.LAYOUT_DIRECTION_RTL;gravity=android.view.Gravity.CENTER;setPadding(dp(24),dp(24),dp(24),dp(24));setBackgroundColor(Color.rgb(248,250,252))}
         fun label(s:String,size:Float)=TextView(this).apply{text=s;textSize=size;gravity=android.view.Gravity.CENTER;setTextColor(Color.rgb(26,45,76));setPadding(0,dp(9),0,dp(9))}
         panel.addView(label("تحديث أوقات الصلاة",23f))
-        progress=ProgressBar(this);panel.addView(progress)
+        progress=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=100;isIndeterminate=false};panel.addView(progress,LinearLayout.LayoutParams(-1,dp(12)))
         result=label("جارٍ التحقق من ملف التحديث…",16f);panel.addView(result)
         install=Button(this).apply{text="متابعة التحديث";isAllCaps=false;visibility=View.GONE;setOnClickListener{installReady()}}
         val close=Button(this).apply{text="إغلاق";isAllCaps=false;setOnClickListener{finish()}}
-        panel.addView(install);panel.addView(close);setContentView(panel)
+        retry=Button(this).apply{text="إعادة المحاولة";isAllCaps=false;visibility=View.GONE;setOnClickListener{startWork()}}
+        panel.addView(install);panel.addView(retry);panel.addView(close);setContentView(panel)
         if(saved!=null){showError("أعد فتح التحديث من التطبيق أو مدير الملفات.");return}
-        val online=intent.action==NativeDeltaFeed.ACTION
-        val uri=try{incoming(intent)}catch(_:Exception){null}
-        if(!online&&uri==null){showError("افتح ملف تحديث .aqd أو شاركه مع أوقات الصلاة.");return}
+        online=intent.action==NativeDeltaFeed.ACTION
+        inputUri=try{incoming(intent)}catch(_:Exception){null}
+        if(!online&&inputUri==null){showError("افتح ملف تحديث .aqd أو شاركه مع أوقات الصلاة.");return}
         if(online&&!NativeDeltaFeed.allowed(this)){finish();return}
+        startWork()
+    }
+    private fun startWork(){
+        if(busy||!allowed())return
+        val uri=inputUri
+        retry.visibility=View.GONE;install.visibility=View.GONE;progress.visibility=View.VISIBLE;progress.progress=0
         if(!processing.compareAndSet(false,true)){showError("هناك تحديث قيد الفحص بالفعل.");return}
-        busy=true
+        busy=true;lastProgress=-1;lastPaint=0;phase("U01","فحص بيانات التحديث",0)
         worker.execute{
             try{
                 val cutoff=System.currentTimeMillis()-86400000L
                 dir.listFiles()?.filter{it.name.startsWith("work-")&&it.lastModified()<cutoff}?.forEach{it.deleteRecursively()}
                 File(dir,"install").listFiles()?.filter{it.name.startsWith("verified-")&&it.lastModified()<cutoff}?.forEach{it.delete()}
                 val msg=if(online){
+                    phase("U01","فحص بيانات التحديث",2)
                     val m=NativeDeltaFeed.manifest(build)
-                    prepare(m){out->NativeDeltaFeed.download(build,m,out)}
+                    prepare(m){file->
+                        var attempts=0
+                        while(true){
+                            try{file.outputStream().use{out->NativeDeltaFeed.download(build,m,out){n->paint(NativeDeltaProgress.percent(n,m.getLong("patchSize")+16400L,5,25))}};break}
+                            catch(e:IOException){if(++attempts>=2)throw e;phase("U02","إعادة محاولة التنزيل",5)}
+                        }
+                    }
                 }else{
+                phase("U02","قراءة ملف التحديث",5)
                 require(uri!=null && uri.scheme=="content" && uri.authority!=null && uri.authority!=packageName && !uri.authority!!.startsWith(packageName+"."))
                 val named=try{contentResolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use{if(it.moveToFirst())it.getString(0) else null}}catch(_:Exception){null}
                 val mime=intent.type
                 if(mime!="application/vnd.aoqat.delta"&&mime!="application/x-aoqat-delta"){
                     require(named?.endsWith(".aqd",ignoreCase=true)==true||uri.path?.endsWith(".aqd",ignoreCase=true)==true)
                 }
-                prepare(null){out->contentResolver.openInputStream(uri)!!.use{NativeDeltaCodec.copyBounded(it,out,NativeDeltaCodec.MAX_PATCH+16400)}}
+                prepare(null){file->file.outputStream().use{out->contentResolver.openInputStream(uri)!!.use{NativeDeltaCodec.copyBounded(it,out,NativeDeltaCodec.MAX_PATCH+16400)}}}
                 }
-                runOnUiThread{if(!isFinishing&&!isDestroyed){busy=false;progress.visibility=View.GONE;result.text=msg;install.visibility=View.VISIBLE;if(!online)installReady()}}
+                processing.set(false)
+                runOnUiThread{if(!isFinishing&&!isDestroyed){busy=false;progress.progress=100;result.text=msg;install.visibility=View.VISIBLE;installReady()}}
             }catch(_:Exception){
-                runOnUiThread{if(!isFinishing&&!isDestroyed)showError("لم يتم تثبيت التحديث. تحقق من أن الملف أصلي ومخصص لهذا الإصدار ومن توفر المساحة. تطبيقك الحالي لم يتغير.")}
-            }finally{processing.set(false)}
+                val code=stageCode;val text=NativeDeltaProgress.error(code)
+                processing.set(false)
+                runOnUiThread{if(!isFinishing&&!isDestroyed){showError("تعذر تجهيز التحديث ($code). $text\nتطبيقك الحالي لم يتغير.");retry.visibility=View.VISIBLE}}
+            }
         }
+    }
+    private fun phase(code:String,text:String,percent:Int){
+        stageCode=code;stageText=text;paint(percent,true)
+    }
+    private fun paint(percent:Int,force:Boolean=false){
+        val now=android.os.SystemClock.elapsedRealtime()
+        if(!force&&(percent==lastProgress||now-lastPaint<120))return
+        lastProgress=percent;lastPaint=now;val label=stageText
+        runOnUiThread{if(!isFinishing&&!isDestroyed&&busy){progress.progress=percent;result.text="$label… $percent%"}}
     }
     @Suppress("DEPRECATION")
     private fun incoming(i:Intent):Uri?=when(i.action){
@@ -80,15 +116,21 @@ class NativeDeltaActivity:Activity(){
         else->null
     }
     private fun showError(s:String){busy=false;progress.visibility=View.GONE;install.visibility=View.GONE;result.text=s}
-    private fun prepare(expected:JSONObject?,get:(OutputStream)->Unit):String{
+    private fun prepare(expected:JSONObject?,get:(File)->Unit):String{
         require(allowed());ready=null;expiresAt=0
+        phase("U03","فحص مساحة التخزين",3)
         val work=File(dir,"work-"+java.util.UUID.randomUUID()).apply{require(mkdirs())}
         val bundle=File(work,"bundle");val ops=File(work,"ops");val output=File(work,"target.apk")
         try{
+            phase("U04","فحص النسخة الحالية",4)
             require(applicationInfo.splitSourceDirs.isNullOrEmpty())
             val base=File(applicationInfo.sourceDir)
-            require(dir.usableSpace>NativeDeltaCodec.MAX_PATCH*2+16L*1024*1024)
-            bundle.outputStream().use(get)
+            phase("U03","فحص مساحة التخزين",4)
+            val initial=if(expected==null)NativeDeltaCodec.MAX_PATCH*2+16L*1024*1024 else NativeDeltaProgress.requiredSpace(expected.getLong("patchSize"),expected.getLong("targetSize"))
+            require(dir.usableSpace>initial)
+            phase("U02",if(online)"تنزيل التحديث" else "قراءة ملف التحديث",5)
+            get(bundle)
+            phase("U05","التحقق من توقيع الحزمة",27)
             val m=DataInputStream(bundle.inputStream().buffered()).use{input->
                 val magic=ByteArray(8);input.readFully(magic);require(magic.contentEquals(NativeDeltaCodec.magic))
                 val length=input.readInt();require(length in 1..16384)
@@ -96,15 +138,24 @@ class NativeDeltaActivity:Activity(){
                 val manifest=JSONObject(String(json,Charsets.UTF_8))
                 NativeDeltaManifest.verify(manifest,build,System.currentTimeMillis())
                 if(expected!=null)require((NativeDeltaManifest.fields+"signature").all{manifest.getString(it)==expected.getString(it)})
-                require(base.length()==manifest.getLong("baseSize")&&NativeDeltaCodec.hash(base)==manifest.getString("baseSha256"))
+                phase("U04","مطابقة بصمة النسخة الحالية",30)
+                require(base.length()==manifest.getLong("baseSize")&&NativeDeltaCodec.hash(base){n->paint(NativeDeltaProgress.percent(n,base.length(),30,40))}==manifest.getString("baseSha256"))
+                phase("U03","فحص مساحة التجهيز",41)
                 require(dir.usableSpace>manifest.getLong("patchSize")+manifest.getLong("targetSize")+16L*1024*1024)
-                require(ops.outputStream().use{NativeDeltaCodec.copyBounded(input,it,manifest.getLong("patchSize"))}==manifest.getLong("patchSize"))
-                require(NativeDeltaCodec.hash(ops)==manifest.getString("patchSha256"))
+                phase("U06","فحص بصمة ملف الفرق",42)
+                val digest=MessageDigest.getInstance("SHA-256")
+                require(DigestOutputStream(ops.outputStream().buffered(),digest).use{NativeDeltaCodec.copyBounded(input,it,manifest.getLong("patchSize"))}==manifest.getLong("patchSize"))
+                require(digest.digest().joinToString(""){"%02x".format(it.toInt() and 255)}==manifest.getString("patchSha256"))
                 manifest
             }
-            NativeDeltaCodec.apply(base,ops,output,m.getLong("targetSize"))
-            require(NativeDeltaCodec.hash(output)==m.getString("targetSha256"))
+            bundle.delete()
+            phase("U07","إعادة بناء التطبيق",45)
+            NativeDeltaCodec.apply(base,ops,output,m.getLong("targetSize")){n->paint(NativeDeltaProgress.percent(n,m.getLong("targetSize"),45,85))}
+            phase("U08","مطابقة بصمة التطبيق الجديد",86)
+            require(NativeDeltaCodec.hash(output){n->paint(NativeDeltaProgress.percent(n,m.getLong("targetSize"),86,96))}==m.getString("targetSha256"))
+            phase("U09","فحص شهادة توقيع APK",97)
             verifyApk(output,m.getLong("targetBuild"))
+            phase("U10","تجهيز مثبت Android",99)
             val installDir=File(dir,"install").apply{mkdirs()}
             val apk=File(installDir,"verified-"+java.util.UUID.randomUUID()+".apk")
             require(output.renameTo(apk));expiresAt=m.getLong("expiresAt");ready=apk
@@ -125,6 +176,7 @@ class NativeDeltaActivity:Activity(){
     }
 
     private fun installReady(){
+        if(isFinishing||isDestroyed)return
         val apk=ready?.takeIf{it.isFile}?:return
         if(busy||!allowed()||offeredInstaller)return
         if(System.currentTimeMillis()>=expiresAt){showError("انتهت صلاحية ملف التحديث. اطلب ملفاً حديثاً.");return}
@@ -134,9 +186,9 @@ class NativeDeltaActivity:Activity(){
             catch(_:Exception){result.text="اسمح بالتثبيت من إعدادات الهاتف ثم اضغط متابعة."}
             return
         }
-        val uri=FileProvider.getUriForFile(this,packageName+".native-delta",apk)
         try{
-            offeredInstaller=true
+            val uri=FileProvider.getUriForFile(this,packageName+".native-delta",apk)
+            offeredInstaller=true;result.text="تم التحقق. أكّد التثبيت في نافذة Android.";install.text="إعادة فتح المثبّت"
             startActivityForResult(Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),1572)
         }catch(_:Exception){offeredInstaller=false;result.text="تعذر فتح مثبت Android. لم تتغير النسخة الحالية."}
     }
