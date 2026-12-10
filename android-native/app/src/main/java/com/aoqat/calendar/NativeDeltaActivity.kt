@@ -31,6 +31,8 @@ class NativeDeltaActivity:Activity(){
     private var lastPaint=0L
     private val worker=Executors.newSingleThreadExecutor()
     private var busy=false
+    private var resumed=false
+    private var pendingAutoInstall=false
     @Volatile private var ready:File?=null
     @Volatile private var expiresAt=0L
     private var offeredInstaller=false
@@ -64,7 +66,7 @@ class NativeDeltaActivity:Activity(){
         if(busy||!allowed())return
         val uri=inputUri
         retry.visibility=View.GONE;install.visibility=View.GONE;progress.visibility=View.VISIBLE;progress.progress=0
-        if(!processing.compareAndSet(false,true)){showError("هناك تحديث قيد الفحص بالفعل.");return}
+        if(!processing.compareAndSet(false,true)){showError("هناك تحديث قيد الفحص بالفعل.");retry.visibility=View.VISIBLE;return}
         busy=true;lastProgress=-1;lastPaint=0;phase("U01","فحص بيانات التحديث",0)
         worker.execute{
             try{
@@ -91,13 +93,11 @@ class NativeDeltaActivity:Activity(){
                 }
                 prepare(null){file->file.outputStream().use{out->contentResolver.openInputStream(uri)!!.use{NativeDeltaCodec.copyBounded(it,out,NativeDeltaCodec.MAX_PATCH+16400)}}}
                 }
-                processing.set(false)
-                runOnUiThread{if(!isFinishing&&!isDestroyed){busy=false;progress.progress=100;result.text=msg;install.visibility=View.VISIBLE;installReady()}}
+                runOnUiThread{if(!isFinishing&&!isDestroyed){busy=false;progress.progress=100;result.text=msg;install.visibility=View.VISIBLE;pendingAutoInstall=true;maybeAutoInstall()}}
             }catch(_:Exception){
                 val code=stageCode;val text=NativeDeltaProgress.error(code)
-                processing.set(false)
                 runOnUiThread{if(!isFinishing&&!isDestroyed){showError("تعذر تجهيز التحديث ($code). $text\nتطبيقك الحالي لم يتغير.");retry.visibility=View.VISIBLE}}
-            }
+            }finally{processing.set(false)}
         }
     }
     private fun phase(code:String,text:String,percent:Int){
@@ -175,8 +175,14 @@ class NativeDeltaActivity:Activity(){
         require(!old.isNullOrEmpty()&&!next.isNullOrEmpty()&&old.toSet()==next.toSet()){"APK signer mismatch"}
     }
 
+    private fun maybeAutoInstall(){
+        if(resumed&&pendingAutoInstall){pendingAutoInstall=false;installReady()}
+    }
+    override fun onResume(){super.onResume();resumed=true;maybeAutoInstall()}
+    override fun onPause(){resumed=false;super.onPause()}
     private fun installReady(){
-        if(isFinishing||isDestroyed)return
+        if(isFinishing||isDestroyed||!resumed)return
+        pendingAutoInstall=false
         val apk=ready?.takeIf{it.isFile}?:return
         if(busy||!allowed()||offeredInstaller)return
         if(System.currentTimeMillis()>=expiresAt){showError("انتهت صلاحية ملف التحديث. اطلب ملفاً حديثاً.");return}
@@ -195,7 +201,7 @@ class NativeDeltaActivity:Activity(){
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
         super.onActivityResult(requestCode,resultCode,data)
         if(requestCode==1571){
-            if(packageManager.canRequestPackageInstalls())installReady()
+            if(packageManager.canRequestPackageInstalls()){pendingAutoInstall=true;maybeAutoInstall()}
             else result.text="لم يُمنح إذن التثبيت. يمكنك المتابعة أو إغلاق النافذة."
         }
         if(requestCode==1572){offeredInstaller=false;result.text="إذا لم يتم التثبيت، يمكنك المحاولة مجدداً أو الإغلاق."}
