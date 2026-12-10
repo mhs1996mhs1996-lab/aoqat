@@ -1,0 +1,31 @@
+name: Rebuild unsigned B161 from original B160
+on:
+  push:
+    branches: [tools/b160-b161-unsigned-delta-20261210]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  delta:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: aoqat-main-b160-unsigned
+          run-id: 48366406209
+          github-token: ${{ github.token }}
+          path: old
+      - uses: actions/download-artifact@v4
+        with:
+          name: aoqat-main-b161-unsigned
+          run-id: 48502255214
+          github-token: ${{ github.token }}
+          path: new
+      - name: Build and verify exact unsigned APK delta
+        run: python3 tools/unsigned-b160-b161-rebuild.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aoqat-b160-b161-small-unsigned-rebuild
+          path: output/
+          if-no-files-found: error
