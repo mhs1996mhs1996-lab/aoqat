@@ -31,7 +31,7 @@ WELCOME_TIMER_RELEASE='if(!window.AndroidNative?.configureAdhan||pilotPrivacyWel
 OLD_KEY='pilotPrivacyWelcomeSeenV1'
 NEW_KEY='aoqatPrivacyWelcomeSeenV1'
 PILOT_ABOUT='أوقات الصلاة في الحويجة وضواحيها · التجريبي 2.12 (بناء 150)'
-PRODUCTION_ABOUT='أوقات الصلاة في الحويجة وضواحيها · النسخة الرئيسية 2.13.9 (بناء 160)'
+PRODUCTION_ABOUT='أوقات الصلاة في الحويجة وضواحيها · النسخة الرئيسية 2.13.10 (بناء 161)'
 PILOT_ABOUT_ACTION='النسخة التجريبية تستقبل تحديثات OTA الموقّعة تلقائياً عند اتصال التطبيق بالإنترنت.'
 PRODUCTION_ABOUT_ACTION='النسخة الرئيسية تستقبل تحديثات OTA الآمنة والموقّعة بعد اعتمادها ونشرها على القناة الرئيسية.'
 

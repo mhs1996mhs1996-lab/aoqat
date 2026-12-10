@@ -30,7 +30,7 @@
         <TextView android:id="@+id/lock_iqama_title" android:layout_width="0dp"
             android:layout_weight="1" android:layout_height="wrap_content"
             android:textSize="15sp" android:textStyle="bold" android:textColor="#FFFFFFFF"
-            android:singleLine="true" android:ellipsize="end"/>
+            android:maxLines="2" android:ellipsize="end"/>
         <Chronometer android:id="@+id/lock_iqama_clock" android:layout_width="wrap_content"
             android:layout_height="wrap_content" android:layout_marginStart="9dp"
             android:textSize="16sp" android:textStyle="bold" android:singleLine="true"

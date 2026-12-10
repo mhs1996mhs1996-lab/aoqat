@@ -269,7 +269,7 @@ class NextPrayerService:Service(){
         }
         /** Android's native live countdown is readable on lock screens where
          * the owner allows public notification contents. No audio or wakeups. */
-        fun lockNotification(c:Context):Notification {
+        fun lockNotification(c:Context,now:Long=System.currentTimeMillis()):Notification {
             val manager=c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             manager.createNotificationChannel(NotificationChannel(
                 LOCK_CHANNEL,"الصلاة القادمة على شاشة القفل",NotificationManager.IMPORTANCE_DEFAULT
@@ -280,8 +280,8 @@ class NextPrayerService:Service(){
                 lockscreenVisibility=Notification.VISIBILITY_PUBLIC
                 description="إشعار ثابت وصامت بمواقيت الصلاة وعدّاد رقمي متجدد"
             })
-            val now=System.currentTimeMillis()
-            val next=PrayerTimes.events(c).firstOrNull{it.at>now}
+            val day=java.time.Instant.ofEpochMilli(now).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+            val next=PrayerTimes.events(c,day).firstOrNull{it.at>now}
             val prayerName=next?.let{PrayerTimes.names[it.id]}?:"الصلاة القادمة"
             val title=if(next!=null)"باقي على صلاة $prayerName" else "مواقيت الصلاة في الحويجة"
             val remain=((next?.at?:now)-now).coerceAtLeast(0L)

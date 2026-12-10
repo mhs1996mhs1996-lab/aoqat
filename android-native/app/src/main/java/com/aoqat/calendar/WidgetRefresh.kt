@@ -32,13 +32,18 @@ object WidgetRefresh {
         am.cancel(pending)
         if(!installed)return
         val now=System.currentTimeMillis()
-        val next=PrayerTimes.events(c,LocalDate.now().minusDays(1)).asSequence()
+        val events=PrayerTimes.events(c,LocalDate.now().minusDays(1))
+        val normal=events.asSequence()
             .filterNot{FridaySchedule.suppress(c,it.id,it.at)}
             .flatMap{event->
                 val durations=IqamaNativeScheduler.durations(c,event.id)
                 sequenceOf(event.at,event.at+durations.beforeMs,event.at+durations.totalMs)
             }
-            .filter{it>now+250L}
+        // Keep the primary prayer transition at the second adhan, and refresh
+        // the secondary capsule at all Friday boundaries, even with iqama off.
+        val friday=FridaySurfaceClock.boundaries(c,events).asSequence()
+        val next=(normal+events.asSequence().map{it.at}+friday)
+            .filter{it>now}
             .minOrNull() ?: return
         val at=next+300L
         if(Build.VERSION.SDK_INT<31 || am.canScheduleExactAlarms())

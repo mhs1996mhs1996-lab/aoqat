@@ -16,12 +16,14 @@ import java.time.LocalDate
  */
 class PrayerCombinedWidget:AppWidgetProvider(){
     companion object {
-        fun views(c:Context):RemoteViews {
+        fun views(c:Context,now:Long=System.currentTimeMillis()):RemoteViews {
             val v=RemoteViews(c.packageName,WidgetAppearance.counterLayout(c,"combined",R.layout.prayer_combined_widget))
-            val now=System.currentTimeMillis()
-            val next=PrayerTimes.events(c).firstOrNull{it.at>now}
+            val day=java.time.Instant.ofEpochMilli(now).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+            val next=PrayerTimes.events(c,day).firstOrNull{it.at>now}
+            val events=PrayerTimes.events(c,day.minusDays(1))
+            val friday=FridaySurfaceClock.current(c,events,now)
             val active=if(IqamaNativeScheduler.enabled(c)){
-                PrayerTimes.events(c,LocalDate.now().minusDays(1)).lastOrNull{event->
+                events.lastOrNull{event->
                     val duration=IqamaNativeScheduler.durations(c,event.id)
                     !FridaySchedule.suppress(c,event.id,event.at) &&
                         now>=event.at && now<event.at+duration.totalMs
@@ -30,17 +32,21 @@ class PrayerCombinedWidget:AppWidgetProvider(){
             val nextText=if(next==null) "الأذان القادم" else "أذان ${PrayerTimes.names[next.id]} بعد"
             val boundary=active?.let{it.at+IqamaNativeScheduler.durations(c,it.id).beforeMs}
             val afterIqama=boundary!=null && now>=boundary
-            val iqamaText=if(afterIqama)"مضى على الإقامة" else "باقي على الإقامة"
+            val iqamaText=friday?.title ?: if(afterIqama)"مضى على الإقامة" else "باقي على الإقامة"
             WidgetAppearance.decorate(c,v,R.id.widget_combined_card,mapOf(
                 R.id.widget_combined_next_label to (nextText to 12f),
-                R.id.widget_combined_iqama_title to (iqamaText to 12f)
+                R.id.widget_combined_iqama_title to (iqamaText to if(friday!=null)11f else 12f)
             ),"combined")
             v.setChronometer(R.id.widget_combined_next_counter,
                 SystemClock.elapsedRealtime()+((next?.at?:now)-now),"%s",next!=null)
             v.setChronometerCountDown(R.id.widget_combined_next_counter,true)
             if(next==null)v.setTextViewText(R.id.widget_combined_next_counter,"--:--")
             val iqamaCounter=R.id.widget_combined_iqama_counter
-            if(boundary==null) {
+            if(friday!=null){
+                v.setChronometer(iqamaCounter,SystemClock.elapsedRealtime()+friday.threshold-now,"%s",true)
+                v.setChronometerCountDown(iqamaCounter,friday.phase==LockScreenIqama.Phase.REMAINING)
+            }else if(boundary==null) {
+                v.setChronometerCountDown(iqamaCounter,true)
                 v.setChronometer(iqamaCounter,SystemClock.elapsedRealtime(),"%s",false)
                 v.setTextViewText(iqamaCounter,"00:00")
             }else if(now<boundary){
