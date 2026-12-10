@@ -1,0 +1,102 @@
+name: Main B163 calendar buttons and small download QA
+on:
+  push:
+    branches: [test/main-b163-calendar-buttons-20261210]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  qa:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - name: Scope and regression checks
+        run: |
+          python3 security/check-no-private-keys.py
+          python3 security/check-sacred-content.py
+          node tests/main-b155-quiet-controls.test.cjs
+          python3 tests/native-delta-generator-check.py
+          python3 - <<'PY'
+          import subprocess
+          base='286cb8d10c04b3a60edd9d222cdab0c9c883a072'
+          changed=subprocess.check_output(['git','diff','--name-only',base,'HEAD'],text=True).splitlines()
+          assert set(changed)==set(["android-native/prepare-production-b153.py","android-native/app/build.gradle",".github/workflows/main-b163-calendar-buttons-qa.yml","tools/unsigned-b162-b163-rebuild.py","tests/main-b163-calendar-help.test.cjs"]),changed
+          from pathlib import Path
+          p=Path('android-native/prepare-production-b153.py').read_text()
+          assert "#reminderInbox,#monthlyCalendars" in p and 'main-only calendar help component' in p
+          PY
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17'}
+      - uses: gradle/actions/setup-gradle@v4
+        with: {gradle-version: '8.9'}
+      - name: Native tests and main APK
+        run: gradle -p android-native --no-daemon :app:testDebugUnitTest :app:assembleRelease
+      - name: Verify actual main APK content and prepare SHA256
+        run: |
+          python3 - <<'PY'
+          import zipfile,json,hashlib
+          from pathlib import Path
+          p=Path('android-native/app/build/outputs/apk/release/app-release-unsigned.apk')
+          m=json.loads(Path('android-native/production-b155-ota2-baseline/manifest.json').read_text())
+          with zipfile.ZipFile(p) as z:
+              for name,h in m['files'].items():assert hashlib.sha256(z.read('assets/www/'+name)).hexdigest()==h,name
+              bundle=z.read('assets/www/js/apk-startup-bundle.js').decode()
+              assert 'النسخة الرئيسية 2.13.12 (بناء 163)' in bundle and 'openNativeDelta' not in bundle and 'supportsNativeDelta' not in bundle
+          PY
+          node tests/main-b163-calendar-help.test.cjs android-native/app/src/main/assets/www/js/settings-help-live.js
+          mkdir -p output
+          cp android-native/app/build/outputs/apk/release/app-release-unsigned.apk output/aoqat-main-b163-unsigned.apk
+          cd output
+          sha256sum aoqat-main-b163-unsigned.apk > aoqat-main-b163-unsigned.apk.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aoqat-main-b163-unsigned
+          path: output/
+          if-no-files-found: error
+
+  small-download:
+    needs: qa
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: aoqat-main-b162-unsigned
+          run-id: 48545098825
+          github-token: ${{ github.token }}
+          path: old
+      - uses: actions/download-artifact@v4
+        with:
+          name: aoqat-main-b163-unsigned
+          path: new
+      - name: Verify exact packaged web changes and native regression
+        run: |
+          python3 - <<'PY'
+          import zipfile
+          with zipfile.ZipFile('old/aoqat-main-b162-unsigned.apk') as a,zipfile.ZipFile('new/aoqat-main-b163-unsigned.apk') as b:
+              prefix='assets/www/'
+              expected={prefix+'js/settings-help-live.js',prefix+'js/apk-startup-bundle.js',prefix+'js/web-menu-order.js'}
+              aa={n for n in a.namelist() if n.startswith(prefix)}
+              bb={n for n in b.namelist() if n.startswith(prefix)}
+              assert aa==bb,aa^bb
+              changed={n for n in aa if a.read(n)!=b.read(n)}
+              assert changed==expected,changed
+              old=a.read(prefix+'js/settings-help-live.js').decode()
+              new=b.read(prefix+'js/settings-help-live.js').decode()
+              fixed=old.replace("if(button.closest('#reminderInbox'))return;","if(button.closest('#reminderInbox,#monthlyCalendars'))return;")
+              assert fixed==new
+              old_bundle=a.read(prefix+'js/apk-startup-bundle.js').decode()
+              new_bundle=b.read(prefix+'js/apk-startup-bundle.js').decode()
+              assert old_bundle.replace(old.strip(),new.strip()).replace('2.13.11 (بناء 162)','2.13.12 (بناء 163)')==new_bundle
+              assert a.read(prefix+'js/web-menu-order.js').decode().replace('2.13.11 (بناء 162)','2.13.12 (بناء 163)')==b.read(prefix+'js/web-menu-order.js').decode()
+              assert all(a.read(n)==b.read(n) for n in a.namelist() if n.endswith('.dex'))
+          PY
+      - name: Build and verify byte-exact local reconstruction
+        run: python3 tools/unsigned-b162-b163-rebuild.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aoqat-b162-b163-small-unsigned-rebuild
+          path: output/
+          if-no-files-found: error

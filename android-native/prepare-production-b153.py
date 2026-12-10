@@ -31,7 +31,7 @@ WELCOME_TIMER_RELEASE='if(!window.AndroidNative?.configureAdhan||pilotPrivacyWel
 OLD_KEY='pilotPrivacyWelcomeSeenV1'
 NEW_KEY='aoqatPrivacyWelcomeSeenV1'
 PILOT_ABOUT='أوقات الصلاة في الحويجة وضواحيها · التجريبي 2.12 (بناء 150)'
-PRODUCTION_ABOUT='أوقات الصلاة في الحويجة وضواحيها · النسخة الرئيسية 2.13.11 (بناء 162)'
+PRODUCTION_ABOUT='أوقات الصلاة في الحويجة وضواحيها · النسخة الرئيسية 2.13.12 (بناء 163)'
 PILOT_ABOUT_ACTION='النسخة التجريبية تستقبل تحديثات OTA الموقّعة تلقائياً عند اتصال التطبيق بالإنترنت.'
 PRODUCTION_ABOUT_ACTION='النسخة الرئيسية تستقبل تحديثات OTA الآمنة والموقّعة بعد اعتمادها ونشرها على القناة الرئيسية.'
 
@@ -115,6 +115,13 @@ def main():
     release[quiet_name]=(corrected+"\n").encode("utf-8")
     bundle=release[bundle_name].decode("utf-8")
     bundle=replace_one(bundle,original,corrected,"main-only quiet menu component")
+    # Calendar cards have their own compact layout and actions, not settings-help targets.
+    # Keep the approved snapshot immutable; patch only the main packaged copy and bundle.
+    help_name="js/settings-help-live.js"
+    old_help=approved[help_name].decode("utf-8").strip()
+    new_help=replace_one(old_help,"if(button.closest(\'#reminderInbox\'))return;","if(button.closest(\'#reminderInbox,#monthlyCalendars\'))return;","calendar help exclusion")
+    release[help_name]=(new_help+"\n").encode("utf-8")
+    bundle=replace_one(bundle,old_help,new_help,"main-only calendar help component")
     release[bundle_name]=bundle.encode("utf-8")
     assert "configureQuietSettings" in corrected and ".focus(" not in corrected
     assert release["index.html"]==approved["index.html"]
