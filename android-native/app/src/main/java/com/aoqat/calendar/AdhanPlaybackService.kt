@@ -80,6 +80,7 @@ class AdhanPlaybackService : Service(), SensorEventListener {
             if(!AdhanSchedule.scheduleSoundRecovery(c,until,true)){auditQuiet(c,"recovery_alarm_failed",scheduledStart,end);return false}
             if(owned){
                 p.edit().putLong("end",until).putBoolean("managedWindow",managedWindow).commit()
+                QuietRecoveryService.ensure(c)
                 auditQuiet(c,"active",scheduledStart,until);return true
             }
             val previous=am.ringerMode
@@ -95,6 +96,7 @@ class AdhanPlaybackService : Service(), SensorEventListener {
                 else {p.edit().putLong("end",now).putBoolean("dndApplied",nm.currentInterruptionFilter!=filter && nm.currentInterruptionFilter==NotificationManager.INTERRUPTION_FILTER_NONE).commit();AdhanSchedule.scheduleSoundRecovery(c,now+15000L,false)}
                 auditQuiet(c,"failed",scheduledStart,end);return false
             }
+            QuietRecoveryService.ensure(c)
             auditQuiet(c,"applied",scheduledStart,until);return true
         }
         @Synchronized fun reconcileManagedQuiet(c:Context,end:Long?) {
@@ -107,7 +109,7 @@ class AdhanPlaybackService : Service(), SensorEventListener {
                 // User edited the duration while this app owns the quiet mode.
                 // A shorter duration replaces, rather than extends, its alarm.
                 try{
-                    if(AdhanSchedule.scheduleSoundRecovery(c,end,false))p.edit().putLong("end",end).commit()
+                    if(AdhanSchedule.scheduleSoundRecovery(c,end,false)){p.edit().putLong("end",end).commit();QuietRecoveryService.ensure(c)}
                 }catch(e:Exception){android.util.Log.e("IqamaQuiet","Unable to update quiet end",e)}
             }
         }
@@ -151,6 +153,8 @@ class AdhanPlaybackService : Service(), SensorEventListener {
             if(ringerRestored && dndRestored) {
                 auditQuiet(c,"restored")
                 p.edit().clear().commit()
+                AdhanSchedule.cancelSoundRecovery(c)
+                QuietRecoveryService.stop(c)
             } else {
                 auditQuiet(c,"restore_failed")
                 // Never discard the saved previous sound mode after a failed
@@ -159,11 +163,11 @@ class AdhanPlaybackService : Service(), SensorEventListener {
                 catch (e: Exception) { android.util.Log.e("IqamaQuiet","Cannot schedule restore retry",e) }
             }
         }
-        fun restoreRingerIfExpired(c: Context) {
+        @Synchronized fun restoreRingerIfExpired(c: Context) {
             val p=c.getSharedPreferences("adhan_ringer",Context.MODE_PRIVATE)
             val end=p.getLong("end",0)
             if(end>0 && end<=System.currentTimeMillis())restoreRinger(c)
-            else if(end>0)AdhanSchedule.scheduleSoundRecovery(c,end,false)
+            else if(end>0 && p.getBoolean("changed",false)){AdhanSchedule.scheduleSoundRecovery(c,end,false);QuietRecoveryService.ensure(c)}
         }
     }
     private var player: MediaPlayer?=null

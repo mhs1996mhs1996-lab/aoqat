@@ -35,8 +35,8 @@ android {
         applicationId 'com.aoqat.calendar'
         minSdk 26
         targetSdk 34
-        versionCode 161 // Owner-only Friday surface test
-        versionName '2.13.10'
+        versionCode 162 // Owner-only quiet recovery test
+        versionName '2.13.11'
     }
 
     buildFeatures { buildConfig true }

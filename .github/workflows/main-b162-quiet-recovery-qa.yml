@@ -1,0 +1,84 @@
+name: Main B162 quiet recovery and small download QA
+on:
+  push:
+    branches: [test/main-b162-quiet-recovery-20261210]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  qa:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - name: Scope and regression checks
+        run: |
+          python3 security/check-no-private-keys.py
+          python3 security/check-sacred-content.py
+          node tests/main-b155-quiet-controls.test.cjs
+          python3 tests/native-delta-generator-check.py
+          python3 - <<'PY'
+          import subprocess
+          base='25d71a878e33669649e371f65cde52544b2f73e1'
+          changed=subprocess.check_output(['git','diff','--name-only',base,'HEAD'],text=True).splitlines()
+          assert set(changed)==set(["android-native/app/src/main/java/com/aoqat/calendar/AdhanPlaybackService.kt","android-native/app/src/main/java/com/aoqat/calendar/AdhanSchedule.kt","android-native/app/src/main/AndroidManifest.xml","android-native/app/build.gradle","android-native/prepare-production-b153.py","android-native/app/src/main/java/com/aoqat/calendar/QuietRecoveryService.kt","android-native/app/src/test/java/com/aoqat/calendar/B162QuietRecoveryTest.kt","tools/unsigned-b161-b162-rebuild.py",".github/workflows/main-b162-quiet-recovery-qa.yml"]),changed
+          from pathlib import Path
+          p=Path('android-native/app/src/main/java/com/aoqat/calendar/')
+          for n in ['FridayCycle.kt','FridaySchedule.kt','FridaySurfaceClock.kt','LockScreenIqama.kt','PrayerCombinedWidget.kt','PrayerWidget.kt','WidgetRefresh.kt','AtAdhanQuiet.kt','AfterIqamaQuiet.kt','NativeDeltaFeed.kt','NativeDeltaActivity.kt','MainActivity.kt','LockScreenPrayer.kt','IqamaCycle.kt','PrayerAudioDnd.kt']:
+              assert (p/n).read_text()==subprocess.check_output(['git','show',base+':android-native/app/src/main/java/com/aoqat/calendar/'+n],text=True),n
+          assert 'QuietRecoveryService.ensure(c)' in (p/'AdhanPlaybackService.kt').read_text()
+          assert 'setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at+20000L,backup)' in (p/'AdhanSchedule.kt').read_text()
+          assert 'PARTIAL_WAKE_LOCK' in (p/'QuietRecoveryService.kt').read_text()
+          assert 'restoreRingerIfExpired(this)' in (p/'QuietRecoveryService.kt').read_text()
+          PY
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17'}
+      - uses: gradle/actions/setup-gradle@v4
+        with: {gradle-version: '8.9'}
+      - name: Native tests and main APK
+        run: gradle -p android-native --no-daemon :app:testDebugUnitTest :app:assembleRelease
+      - name: Verify actual main APK content and prepare SHA256
+        run: |
+          python3 - <<'PY'
+          import zipfile,json,hashlib
+          from pathlib import Path
+          p=Path('android-native/app/build/outputs/apk/release/app-release-unsigned.apk')
+          m=json.loads(Path('android-native/production-b155-ota2-baseline/manifest.json').read_text())
+          with zipfile.ZipFile(p) as z:
+              for name,h in m['files'].items():assert hashlib.sha256(z.read('assets/www/'+name)).hexdigest()==h,name
+              bundle=z.read('assets/www/js/apk-startup-bundle.js').decode()
+              assert 'النسخة الرئيسية 2.13.11 (بناء 162)' in bundle and 'openNativeDelta' not in bundle and 'supportsNativeDelta' not in bundle
+          PY
+          mkdir -p output
+          cp android-native/app/build/outputs/apk/release/app-release-unsigned.apk output/aoqat-main-b162-unsigned.apk
+          cd output
+          sha256sum aoqat-main-b162-unsigned.apk > aoqat-main-b162-unsigned.apk.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aoqat-main-b162-unsigned
+          path: output/
+          if-no-files-found: error
+
+  small-download:
+    needs: qa
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: aoqat-main-b161-unsigned
+          run-id: 48502255214
+          github-token: ${{ github.token }}
+          path: old
+      - uses: actions/download-artifact@v4
+        with:
+          name: aoqat-main-b162-unsigned
+          path: new
+      - name: Build and verify byte-exact local reconstruction
+        run: python3 tools/unsigned-b161-b162-rebuild.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aoqat-b161-b162-small-unsigned-rebuild
+          path: output/
+          if-no-files-found: error

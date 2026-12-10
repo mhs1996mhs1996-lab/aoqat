@@ -165,9 +165,13 @@ object AdhanSchedule {
             }
             else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,pi)
             val backup=PendingIntent.getBroadcast(c,60404,Intent(c,AdhanReceiver::class.java).setAction("RESTORE_SOUND_BACKUP"),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at+20000L,backup)
+            if(exact)am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at+20000L,backup)
+            else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at+20000L,backup)
             true
         }catch(_:Exception){false}
+    }
+    fun cancelSoundRecovery(c:Context){
+        for((id,action) in listOf(60403 to "RESTORE_SOUND",60404 to "RESTORE_SOUND_BACKUP"))try{cancel(c,id,action)}catch(_:Exception){}
     }
     fun alarm(c: Context, id: Int, action: String, at: Long, prayer: PrayerTimes.Prayer? = null) {
         val am = c.getSystemService(Context.ALARM_SERVICE) as AlarmManager
