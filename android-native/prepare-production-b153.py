@@ -31,7 +31,7 @@ WELCOME_TIMER_RELEASE='if(!window.AndroidNative?.configureAdhan||pilotPrivacyWel
 OLD_KEY='pilotPrivacyWelcomeSeenV1'
 NEW_KEY='aoqatPrivacyWelcomeSeenV1'
 PILOT_ABOUT='أوقات الصلاة في الحويجة وضواحيها · التجريبي 2.12 (بناء 150)'
-PRODUCTION_ABOUT='أوقات الصلاة في الحويجة وضواحيها · النسخة الرئيسية 2.13.12 (بناء 163)'
+PRODUCTION_ABOUT='أوقات الصلاة في الحويجة وضواحيها · النسخة الرئيسية 2.13.13 (بناء 164)'
 PILOT_ABOUT_ACTION='النسخة التجريبية تستقبل تحديثات OTA الموقّعة تلقائياً عند اتصال التطبيق بالإنترنت.'
 PRODUCTION_ABOUT_ACTION='النسخة الرئيسية تستقبل تحديثات OTA الآمنة والموقّعة بعد اعتمادها ونشرها على القناة الرئيسية.'
 
@@ -97,6 +97,63 @@ def produce_release_ui(data:bytes)->bytes:
     if 'aoqatPrivacyWelcomeSeenV1' not in txt:raise RuntimeError("Privacy missing")
     return txt.encode("utf-8")
 
+# Only the main packaged copy changes; original signed assets stay immutable.
+B164_PATCHES={
+  "js/web-menu-order.js": [
+    [
+      "    [\"qibla\",\"🧭\",\"اتجاه القبلة\"],\n    [\"profile\",\"👤\",\"الملف الشخصي\"],",
+      "    [\"profile\",\"👤\",\"الملف الشخصي\"],"
+    ],
+    [
+      "['fasting','🌙','صيام التطوع']]){",
+      "['fasting','🌙','صيام التطوع'],['qibla','🧭','اتجاه القبلة']]){"
+    ],
+    [
+      "    if(kind==='fasting'){bagSection=kind;",
+      "    if(kind==='qibla'){\n      muslimBagView();\n      if(typeof window.AndroidNative?.openQibla==='function'){window.AndroidNative.openQibla();return;}\n      bagSection=kind;openPanel('اتجاه القبلة','prayerServicePanel','muslimBag');window.aoqatOpenService?.('qibla');return;\n    }\n    if(kind==='fasting'){bagSection=kind;"
+    ]
+  ],
+  "js/web-settings-search-calendar.js": [
+    [
+      "  add('fasting','صيام التطوع','حقيبة المسلم',",
+      "  add('qibla','اتجاه القبلة','حقيبة المسلم','البوصلة اتجاه الكعبة الموقع',()=>nav().bag('qibla'));\n  add('fasting','صيام التطوع','حقيبة المسلم',"
+    ]
+  ],
+  "js/help-support.js": [
+    [
+      "hint:'الأذكار وسنن الجمعة وصيام التطوع'",
+      "hint:'الأذكار وسنن الجمعة وصيام التطوع واتجاه القبلة'"
+    ],
+    [
+      "'اختر «الأذكار» أو «سنن يوم الجمعة» أو «صيام التطوع».'",
+      "'اختر «الأذكار» أو «سنن يوم الجمعة» أو «صيام التطوع» أو «اتجاه القبلة» للبوصلة.'"
+    ],
+    [
+      "title:'شكل التطبيق واتجاه القبلة',hint:'الأيقونتان 10 و11',steps:[",
+      "title:'شكل التطبيق',hint:'الأيقونة 10',steps:["
+    ],
+    [
+      "'الأيقونة 10 «شكل التطبيق» للألوان والثيمات.',\n      'الأيقونة 11 «اتجاه القبلة» للبوصلة.'",
+      "'الأيقونة 10 «شكل التطبيق» للألوان والثيمات.'"
+    ]
+  ],
+  "js/android-ui-fixes.js": [
+    [
+      "    let footer=document.getElementById('backgroundFooterControl');\n    if(!footer){\n      const footerPanel=document.getElementById('footerPanel');\n      if(footerPanel){\n        footer=document.createElement('div');footer.id='backgroundFooterControl';\n        const btn=document.createElement('button');btn.type='button';btn.id='backgroundFooterToggle';btn.innerHTML='✍ <span>النص السفلي</span>';\n        footer.appendChild(btn);footer.appendChild(footerPanel);\n        btn.addEventListener('click',event=>{\n          event.preventDefault();event.stopPropagation();\n          const open=!footerPanel.classList.contains('footer-inside-open');\n          footerPanel.classList.toggle('footer-inside-open',open);btn.classList.toggle('is-open',open);\n        });\n      }\n    }\n",
+      "    // The settings menu owns the footer editor; do not create a second gray toggle.\n"
+    ],
+    [
+      "[manual,save,footer,reset].forEach",
+      "[manual,save,reset].forEach"
+    ]
+  ]
+}
+
+def b164_component(name, txt):
+    for old,new in B164_PATCHES[name]:
+        txt=replace_one(txt,old,new,"B164 "+name)
+    return txt
+
 def main():
     if len(sys.argv)!=2:raise SystemExit("Usage: prepare-production-b151.py ASSETS_WWW_DIR")
     target=Path(sys.argv[1]).resolve()
@@ -122,6 +179,12 @@ def main():
     new_help=replace_one(old_help,"if(button.closest(\'#reminderInbox\'))return;","if(button.closest(\'#reminderInbox,#monthlyCalendars\'))return;","calendar help exclusion")
     release[help_name]=(new_help+"\n").encode("utf-8")
     bundle=replace_one(bundle,old_help,new_help,"main-only calendar help component")
+    for name in B164_PATCHES:
+        before=release[name].decode("utf-8")
+        after=b164_component(name,before)
+        release[name]=after.encode("utf-8")
+        if name!="js/android-ui-fixes.js":
+            bundle=replace_one(bundle,before.strip(),after.strip(),"B164 bundled "+name)
     release[bundle_name]=bundle.encode("utf-8")
     assert "configureQuietSettings" in corrected and ".focus(" not in corrected
     assert release["index.html"]==approved["index.html"]

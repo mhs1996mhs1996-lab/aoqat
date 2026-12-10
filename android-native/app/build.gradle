@@ -35,8 +35,8 @@ android {
         applicationId 'com.aoqat.calendar'
         minSdk 26
         targetSdk 34
-        versionCode 163 // Owner-only calendar button layout test
-        versionName '2.13.12'
+        versionCode 164 // Owner-only Muslim bag and duplicate footer fix
+        versionName '2.13.13'
     }
 
     buildFeatures { buildConfig true }

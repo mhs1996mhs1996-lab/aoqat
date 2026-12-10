@@ -1,0 +1,17 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const root=process.argv[2],menu=fs.readFileSync(root+'/web-menu-order.js','utf8'),android=fs.readFileSync(root+'/android-ui-fixes.js','utf8'),search=fs.readFileSync(root+'/web-settings-search-calendar.js','utf8');
+const main=menu.slice(menu.indexOf('const MENU_ROWS=['),menu.indexOf('let returnMode='));
+assert.ok(!main.includes('["qibla"'));
+const bag=menu.slice(menu.indexOf('function muslimBagView(){'),menu.indexOf('window.aoqatOpenMuslimBagSection='));
+assert.ok(bag.includes("['qibla','🧭','اتجاه القبلة']"));
+let events=[];
+const ctx={window:{AndroidNative:{openQibla:()=>events.push('native')}},webOnly:true,muslimBagView:()=>events.push('bag')};
+const open=vm.runInNewContext(bag.slice(bag.indexOf('function openMuslimBagSection'))+'\n openMuslimBagSection',ctx);
+open('qibla');assert.deepEqual(events,['bag','native']);
+assert.ok(search.includes("()=>nav().bag('qibla')"));
+assert.ok(!android.includes("btn.id='backgroundFooterToggle'"));
+assert.ok(!android.includes('footer.appendChild(footerPanel)'));
+assert.ok(android.includes('[manual,save,reset].forEach'));
+assert.equal(menu.split("b.dataset.webFooter='true'").length,2);
+assert.ok(menu.includes("b.onclick=()=>openPanel('النص السفلي','footerPanel','tools')"));
+console.log('PASS: compass moved to Muslim bag, native route retained; only duplicate gray footer removed.');
