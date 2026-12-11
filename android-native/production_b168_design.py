@@ -21,7 +21,11 @@ def menu(text):
     }
     showShortButtonHelp(wrap,DESIGN_HELP);
     openSub("إعدادات التصميم والشكل",wrap,"main");''')
-    text=one(text,'b.innerHTML=icon+" <span>"+label+"</span>";wrap.appendChild(b);','designAppearanceLabel(b,icon,label);wrap.appendChild(b);')
+    settings_start=text.index("  function settingsView(){")
+    settings_end=text.index("  }\n",settings_start)+4
+    settings=text[settings_start:settings_end]
+    settings=one(settings,'b.innerHTML=icon+" <span>"+label+"</span>";wrap.appendChild(b);','designAppearanceLabel(b,icon,label);wrap.appendChild(b);')
+    text=text[:settings_start]+settings+text[settings_end:]
     text=one(text,"b.textContent='📱 مشاركة التصميم';b.onclick=savePhone;wrap.appendChild(b);","designAppearanceLabel(b,'📱','مشاركة التصميم');b.onclick=savePhone;wrap.appendChild(b);")
     start=text.index("  function widgetAppearanceView(){")
     end=text.index("  function homeCardsEditorView(){",start)
