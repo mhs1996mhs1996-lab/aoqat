@@ -132,6 +132,7 @@ object IqamaNativeScheduler {
             .putString("afterMinutes", after.toString()).commit()
         AdhanSchedule.schedule(context)
         if(LockScreenPrayer.enabled(context))LockScreenPrayer.showNow(context)
+        PrayerWidget.update(context)
         CommunityReminders.refresh(context)
         if (!PrayerAlarmAudio.running) PrayerAlarmAudio.restore(context)
         PrayerAlarm.schedule(context)

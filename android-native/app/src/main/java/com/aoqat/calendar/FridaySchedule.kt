@@ -48,7 +48,21 @@ object FridaySchedule {
         if(!f.optBoolean("quiet",true))restore(c)
     }
     private data class Adhan(val n: Int,val id: String,val time: Long,val key: String)
-    fun start(c: Context,at: Long){if(!enabled(c)||FridayCycle.frame(timing(c,at),System.currentTimeMillis())==null)return;IqamaPersistentNotification.ensureChannel(c);c.startForegroundService(Intent(c,FridayNotificationService::class.java).putExtra("at",at))}
+    // The Friday service exists only to display the legacy clock. Its independent
+    // sound, quiet-mode and END alarms remain scheduled exactly as before.
+    fun useCombined(c:Context)=LockScreenPrayer.enabled(c)&&LockScreenPrayer.notificationsAllowed(c)
+    fun start(c: Context,at: Long){
+        if(!enabled(c)||FridayCycle.frame(timing(c,at),System.currentTimeMillis())==null)return
+        if(useCombined(c)){
+            c.stopService(Intent(c,FridayNotificationService::class.java))
+            (c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(IqamaPersistentNotification.NOTIFICATION_ID)
+            LockScreenPrayer.showNow(c)
+            PrayerWidget.update(c)
+            return
+        }
+        IqamaPersistentNotification.ensureChannel(c)
+        c.startForegroundService(Intent(c,FridayNotificationService::class.java).putExtra("at",at))
+    }
     fun quiet(c: Context,at: Long){
         val f=config(c);val t=timing(c,at);if(!enabled(c)||!f.optBoolean("quiet",true)||System.currentTimeMillis()>=t.end)return
         val nm=c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager;if(!nm.isNotificationPolicyAccessGranted)return
@@ -86,13 +100,13 @@ class FridayNotificationService: Service(){
     private val screen=object:BroadcastReceiver(){override fun onReceive(c:Context,i:Intent){reconcile()}}
     override fun onBind(i:Intent?)=null
     override fun onCreate(){super.onCreate();val f=IntentFilter().apply{addAction(Intent.ACTION_SCREEN_ON);addAction(Intent.ACTION_SCREEN_OFF)};if(Build.VERSION.SDK_INT>=33)registerReceiver(screen,f,RECEIVER_NOT_EXPORTED)else @Suppress("DEPRECATION") registerReceiver(screen,f)}
-    private fun reconcile(){val now=System.currentTimeMillis();val frame=if(FridaySchedule.enabled(this))FridayCycle.frame(FridaySchedule.timing(this,at),now) else null
+    private fun reconcile(){if(FridaySchedule.useCombined(this)){LockScreenPrayer.showNow(this);stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();return};val now=System.currentTimeMillis();val frame=if(FridaySchedule.enabled(this))FridayCycle.frame(FridaySchedule.timing(this,at),now) else null
         if(frame==null){stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();return}
         val display=IqamaCycle.Display(if(frame.down)IqamaCycle.Phase.REMAINING else IqamaCycle.Phase.ELAPSED,SystemClock.elapsedRealtime()+frame.base-now,frame.down,SystemClock.elapsedRealtime()+frame.boundary-now)
         startForeground(IqamaPersistentNotification.NOTIFICATION_ID,IqamaNotificationRenderer.build(this,display,frame.title))
         handler.removeCallbacks(update);handler.postDelayed(update,(frame.boundary-now).coerceAtLeast(1))
     }
-    override fun onStartCommand(i:Intent?,flags:Int,id:Int):Int{val p=getSharedPreferences("friday_cycle",MODE_PRIVATE);at=i?.getLongExtra("at",0)?.takeIf{it>0}?:p.getLong("at",0);p.edit().putLong("at",at).commit();val t=FridaySchedule.timing(this,at)
+    override fun onStartCommand(i:Intent?,flags:Int,id:Int):Int{if(FridaySchedule.useCombined(this)){LockScreenPrayer.showNow(this);stopSelf();return START_NOT_STICKY};val p=getSharedPreferences("friday_cycle",MODE_PRIVATE);at=i?.getLongExtra("at",0)?.takeIf{it>0}?:p.getLong("at",0);p.edit().putLong("at",at).commit();val t=FridaySchedule.timing(this,at)
         wake?.let{if(it.isHeld)it.release()};if(t.end>System.currentTimeMillis())wake=(getSystemService(POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"aoqat:friday").apply{acquire((t.end-System.currentTimeMillis()).coerceAtLeast(1)+5000)}
         reconcile();return START_STICKY}
     override fun onDestroy(){handler.removeCallbacks(update);unregisterReceiver(screen);wake?.let{if(it.isHeld)it.release()};stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy()}

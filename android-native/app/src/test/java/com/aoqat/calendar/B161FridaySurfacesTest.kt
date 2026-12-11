@@ -61,6 +61,31 @@ class B161FridaySurfacesTest {
         assertEquals(View.GONE,n.findViewById<View>(R.id.lock_iqama_row).visibility)
         assertEquals("باقي على صلاة العصر",n.findViewById<TextView>(R.id.lock_prayer_title).text.toString())
     }
+    @Test fun widgetIqamaClockUsesDurationsEvenWithLegacyNotificationOff(){
+        seed(false)
+        val at=day.atTime(5,16).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val durations=IqamaNativeScheduler.durations(c,"fajr")
+        val before=PrayerCombinedWidget.views(c,at+60_000L).apply(c,FrameLayout(c))
+        assertEquals("باقي على الإقامة",before.findViewById<TextView>(R.id.widget_combined_iqama_title).text.toString())
+        val clock=before.findViewById<android.widget.Chronometer>(R.id.widget_combined_iqama_counter)
+        assertTrue(clock.isCountDown)
+        assertTrue(clock.base>android.os.SystemClock.elapsedRealtime())
+        val after=PrayerCombinedWidget.views(c,at+durations.beforeMs+60_000L).apply(c,FrameLayout(c))
+        assertEquals("مضى على الإقامة",after.findViewById<TextView>(R.id.widget_combined_iqama_title).text.toString())
+        assertFalse(after.findViewById<android.widget.Chronometer>(R.id.widget_combined_iqama_counter).isCountDown)
+        val end=PrayerCombinedWidget.views(c,at+durations.totalMs).apply(c,FrameLayout(c))
+        assertEquals("00:00",end.findViewById<TextView>(R.id.widget_combined_iqama_counter).text.toString())
+    }
+    @Test fun longFridayLabelHasWiderCapsuleAndNonWrappingClock(){
+        seed()
+        val w=PrayerCombinedWidget.views(c,timing.start+1_000L).apply(c,FrameLayout(c))
+        val a=w.findViewById<View>(R.id.widget_combined_next_pill).layoutParams as android.widget.LinearLayout.LayoutParams
+        val b=w.findViewById<View>(R.id.widget_combined_iqama_pill).layoutParams as android.widget.LinearLayout.LayoutParams
+        assertTrue(b.weight>a.weight)
+        val clock=w.findViewById<TextView>(R.id.widget_combined_iqama_counter)
+        assertEquals(1,clock.maxLines)
+        assertEquals(1,w.findViewById<TextView>(R.id.widget_combined_next_counter).maxLines)
+    }
     @Test fun displayWakeIncludesAllFridayBoundariesAndDisabledOption(){
         seed()
         assertEquals(timing.start,LockScreenIqama.nextRefreshAt(c,timing.start-1000))

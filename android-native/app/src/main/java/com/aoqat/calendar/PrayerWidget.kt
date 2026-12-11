@@ -195,17 +195,14 @@ class IqamaCountdownWidget:AppWidgetProvider(){
             val base=if(compact)R.layout.prayer_iqama_widget_compact else R.layout.prayer_iqama_widget
             val v=RemoteViews(c.packageName,WidgetAppearance.counterLayout(c,"iqama",base))
             val now=System.currentTimeMillis()
-            val active=if(IqamaNativeScheduler.enabled(c)){
-                PrayerTimes.events(c,LocalDate.now().minusDays(1)).lastOrNull{event->
-                    val d=IqamaNativeScheduler.durations(c,event.id)
-                    !FridaySchedule.suppress(c,event.id,event.at) &&
-                        now>=event.at && now<event.at+d.totalMs
-                }
-            }else null
+            val active=PrayerTimes.events(c,LocalDate.now().minusDays(1)).lastOrNull{event->
+                val d=IqamaNativeScheduler.durations(c,event.id)
+                !FridaySchedule.suppress(c,event.id,event.at) &&
+                    now>=event.at && now<event.at+d.totalMs
+            }
             val next=if(active==null)PrayerTimes.events(c).firstOrNull{it.at>now} else null
             val prayerName=PrayerTimes.names[active?.id ?: next?.id] ?: ""
             val caption=when {
-                !IqamaNativeScheduler.enabled(c) -> "إعداد الإقامة متوقف"
                 active==null && next!=null -> ""
                 active==null -> "لا توجد مواقيت محفوظة"
                 else -> "الإقامة — ${PrayerTimes.names[active.id]}"

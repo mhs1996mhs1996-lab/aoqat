@@ -67,7 +67,12 @@ object LockScreenPrayer {
             // Remove the previous service's separate notification before posting
             // the new lock-screen reminder; no FGS start is required.
             c.stopService(Intent(c,NextPrayerService::class.java))
-            if(notificationsAllowed(c))showNow(c)
+            if(notificationsAllowed(c)){
+                // Reconcile an already visible Friday legacy clock immediately.
+                val now=System.currentTimeMillis()
+                val active=PrayerTimes.events(c).firstOrNull{it.friday&&FridayCycle.frame(FridaySchedule.timing(c,it.at),now)!=null}
+                if(active!=null&&FridaySchedule.enabled(c))FridaySchedule.start(c,active.at) else showNow(c)
+            }
         }else{
             (c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
                 .cancel(LOCK_NOTIFICATION_ID)

@@ -35,8 +35,8 @@ android {
         applicationId 'com.aoqat.calendar'
         minSdk 26
         targetSdk 34
-        versionCode 166 // Opt-in update reporting and signed rollout
-        versionName '2.13.15'
+        versionCode 167 // Reporting, rollout and widget/Friday display repairs
+        versionName '2.13.16'
     }
 
     buildFeatures { buildConfig true }

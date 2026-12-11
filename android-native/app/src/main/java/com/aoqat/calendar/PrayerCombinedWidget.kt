@@ -17,18 +17,18 @@ import java.time.LocalDate
 class PrayerCombinedWidget:AppWidgetProvider(){
     companion object {
         fun views(c:Context,now:Long=System.currentTimeMillis()):RemoteViews {
-            val v=RemoteViews(c.packageName,WidgetAppearance.counterLayout(c,"combined",R.layout.prayer_combined_widget))
             val day=java.time.Instant.ofEpochMilli(now).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
             val next=PrayerTimes.events(c,day).firstOrNull{it.at>now}
             val events=PrayerTimes.events(c,day.minusDays(1))
             val friday=FridaySurfaceClock.current(c,events,now)
-            val active=if(IqamaNativeScheduler.enabled(c)){
-                events.lastOrNull{event->
-                    val duration=IqamaNativeScheduler.durations(c,event.id)
-                    !FridaySchedule.suppress(c,event.id,event.at) &&
-                        now>=event.at && now<event.at+duration.totalMs
-                }
-            }else null
+            // Countdown data is independent of the optional legacy notification.
+            val active=events.lastOrNull{event->
+                val duration=IqamaNativeScheduler.durations(c,event.id)
+                !FridaySchedule.suppress(c,event.id,event.at) &&
+                    now>=event.at && now<event.at+duration.totalMs
+            }
+            val base=if(friday?.title=="باقي على أذان الجمعة الأول")R.layout.prayer_combined_widget_friday else R.layout.prayer_combined_widget
+            val v=RemoteViews(c.packageName,WidgetAppearance.counterLayout(c,"combined",base))
             val nextText=if(next==null) "الأذان القادم" else "أذان ${PrayerTimes.names[next.id]} بعد"
             val boundary=active?.let{it.at+IqamaNativeScheduler.durations(c,it.id).beforeMs}
             val afterIqama=boundary!=null && now>=boundary
@@ -57,7 +57,7 @@ class PrayerCombinedWidget:AppWidgetProvider(){
                 v.setChronometerCountDown(iqamaCounter,false)
             }
             WidgetAppearance.decorateCounter(c,v,R.id.widget_combined_next_counter,"combined",13f)
-            WidgetAppearance.decorateCounter(c,v,iqamaCounter,"combined",15f)
+            WidgetAppearance.decorateCounter(c,v,iqamaCounter,"combined",if(friday?.title=="باقي على أذان الجمعة الأول")13f else 15f)
             v.setOnClickPendingIntent(R.id.widget_combined_root,PendingIntent.getActivity(c,60540,
                 Intent(c,MainActivity::class.java),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
             return v

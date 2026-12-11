@@ -18,13 +18,13 @@
             android:paddingRight="6dp" android:paddingTop="5dp" android:paddingBottom="5dp"
             android:background="@drawable/aoqat_combined_pill">
             <TextView android:id="@+id/widget_combined_next_label"
-                android:layout_width="wrap_content"
+                android:layout_width="0dp" android:layout_weight="1"
                 android:layout_height="wrap_content"
                 android:text="أذان الفجر بعد" android:textColor="#FFFFFFFF"
                 android:textSize="12sp" android:includeFontPadding="false"
                 android:textStyle="bold" android:maxLines="2"
                 android:gravity="start|center_vertical"/>
-            <Chronometer android:id="@+id/widget_combined_next_counter"
+            <Chronometer android:id="@+id/widget_combined_next_counter" android:singleLine="true" android:maxLines="1"
                 android:layout_width="wrap_content" android:layout_height="wrap_content"
                 android:textColor="#FFFFFFFF" android:textSize="13sp" android:layout_marginStart="4dp"
                 android:includeFontPadding="false" android:textStyle="bold"
@@ -41,12 +41,12 @@
             android:paddingRight="5dp" android:paddingTop="5dp" android:paddingBottom="5dp"
             android:background="@drawable/aoqat_combined_pill">
             <TextView android:id="@+id/widget_combined_iqama_title"
-                android:layout_width="wrap_content"
+                android:layout_width="0dp" android:layout_weight="1"
                 android:layout_height="wrap_content" android:text="باقي على الإقامة"
                 android:textColor="#FFFFFFFF" android:textSize="14sp"
                 android:includeFontPadding="false" android:textStyle="bold"
                 android:maxLines="2" android:gravity="start|center_vertical"/>
-            <Chronometer android:id="@+id/widget_combined_iqama_counter"
+            <Chronometer android:id="@+id/widget_combined_iqama_counter" android:singleLine="true" android:maxLines="1"
                 android:layout_width="wrap_content" android:layout_height="wrap_content"
                 android:textColor="#FFFFFFFF" android:textSize="13sp" android:layout_marginStart="4dp"
                 android:includeFontPadding="false" android:textStyle="bold"
