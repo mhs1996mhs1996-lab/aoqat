@@ -17,7 +17,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /** Opt-in native update reports. Never affects prayer functionality or update authorization. */
 internal object NativeUpdateReports {
-    private const val endpoint="https://ytdvhiijxxaqofduorwm.supabase.co/rest/v1/rpc/aoqat_update_submit"
+    private const val endpoint="https://ytdvhiijxxaqofduorwm.supabase.co/rest/v1/rpc/"
     private const val apiKey="sb_publishable_dQRoxdwRJDDgWLze1U4ZqA_aaVlKC-1"
     private val worker=Executors.newSingleThreadExecutor()
     private val flushing=AtomicBoolean(false)
@@ -41,11 +41,45 @@ internal object NativeUpdateReports {
         if(!NativeDeltaFeed.allowed(a))return
         val active=enabled(a)
         val d=AlertDialog.Builder(a).setTitle("تقارير التحديثات الاختيارية")
-            .setMessage("بموافقتك فقط: نرسل نوع الجهاز وإصدار أندرويد وأرقام البناء وحالة التحديث ورمز الخطأ، بمعرّف تثبيت عشوائي. لا نرسل الاسم أو الموقع أو محفوظات القرآن. يتطلب الإرسال اعتماد رمز الربط من المالك. إيقاف المشاركة يحذف قائمة الإرسال والمعرّف محلياً؛ اطلب من المالك حذف التقارير السابقة. تعمل الصلاة بدون المشاركة.\n\nالحالة: "+if(active)"مفعّلة" else "متوقفة")
+            .setMessage("بموافقتك فقط: نرسل نوع الجهاز وإصدار أندرويد وأرقام البناء وحالة التحديث ورمز الخطأ، بمعرّف تثبيت عشوائي. لا نرسل الاسم أو الموقع أو محفوظات القرآن. يتطلب الإرسال اعتماد رمز الربط من المالك. يمكن طلب حذف التقارير السابقة من الخادم عند إيقاف المشاركة، أو إيقافها محلياً فقط. تعمل الصلاة بدون المشاركة.\n\nالحالة: "+if(active)"مفعّلة" else "متوقفة")
             .setNegativeButton("إغلاق",null)
-        if(active)d.setNeutralButton("إيقاف المشاركة"){_,_->disable(a)}.setPositiveButton("عرض رمز الربط"){_,_->pairCode(a)}
+        if(active)d.setNeutralButton("إيقاف المشاركة"){_,_->withdrawDialog(a)}.setPositiveButton("إدارة التقارير"){_,_->management(a)}
         else d.setPositiveButton("أوافق وأفعّل"){_,_->try{enable(a);pairCode(a)}catch(_:Exception){}}
         d.show()
+    }
+    private fun management(a:Activity){
+        AlertDialog.Builder(a).setTitle("إدارة التقارير").setItems(arrayOf("عرض رمز الربط","إرسال بلاغ فني","إعادة محاولة إرسال التقارير")){_,i->when(i){0->pairCode(a);1->feedback(a);2->flush(a,true)}}.setNegativeButton("إغلاق",null).show()
+    }
+    private fun feedback(a:Activity){
+        if(!enabled(a))return
+        val field=android.widget.EditText(a).apply{hint="اكتب المشكلة الفنية فقط";inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE;minLines=3;filters=arrayOf(android.text.InputFilter.LengthFilter(1000))}
+        val id=UUID.randomUUID().toString()
+        val dialog=AlertDialog.Builder(a).setTitle("بلاغ فني اختياري").setMessage("لا تكتب اسمك أو رقم الهاتف أو كلمات المرور. سيصل النص ورقم البناء إلى مالك التطبيق.").setView(field).setNegativeButton("إلغاء",null).setPositiveButton("إرسال",null).create()
+        dialog.setOnShowListener{
+            val b=dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+            b.setOnClickListener{
+                val message=field.text.toString().trim();if(message.isEmpty()){field.error="اكتب المشكلة";return@setOnClickListener}
+                val o=synchronized(this){read(a)}?:return@setOnClickListener
+                val payload=JSONObject().put("p_id",o.getString("id")).put("p_secret",o.getString("secret")).put("p_feedback",id).put("p_channel","production").put("p_build",current(a)).put("p_category","other").put("p_message",message)
+                field.isEnabled=false;b.isEnabled=false
+                worker.execute{
+                    val ok=try{enabled(a)&&send(payload,"aoqat_update_feedback_submit")}catch(_:Exception){false}
+                    a.runOnUiThread{if(!a.isFinishing&&!a.isDestroyed&&dialog.isShowing){if(ok){dialog.dismiss();android.widget.Toast.makeText(a,"تم استلام البلاغ",android.widget.Toast.LENGTH_SHORT).show()}else{b.isEnabled=true;field.error="تعذر تأكيد الاستلام. أعد المحاولة بنفس النص بعد التأكد من الاتصال والربط."}}}
+                }
+            }
+        };dialog.show()
+    }
+    private fun withdrawDialog(a:Activity){
+        val o=synchronized(this){read(a)}?:return
+        AlertDialog.Builder(a).setTitle("إيقاف تقارير التحديثات").setMessage("اختر حذف التقارير السابقة من الخادم وإيقاف المشاركة، أو الإيقاف المحلي فقط. الحذف النهائي يحتاج اتصالاً بالخادم.").setNegativeButton("إلغاء",null)
+            .setNeutralButton("إيقاف محلي فقط"){_,_->disable(a)}
+            .setPositiveButton("حذف من الخادم"){_,_->
+                worker.execute{
+                    val ok=try{send(JSONObject().put("p_id",o.getString("id")).put("p_secret",o.getString("secret")),"aoqat_update_withdraw")}catch(_:Exception){false}
+                    if(ok)synchronized(this){if(read(a)?.optString("id")==o.optString("id"))disable(a)}
+                    a.runOnUiThread{if(!a.isFinishing&&!a.isDestroyed)AlertDialog.Builder(a).setMessage(if(ok)"تم حذف التقارير وإيقاف المشاركة." else "تعذر تأكيد الحذف. أعد المحاولة أو اختر الإيقاف المحلي فقط.").setPositiveButton("إغلاق",null).show()}
+                }
+            }.show()
     }
     private fun pairCode(a:Activity){
         val o=synchronized(this){read(a)}?:return
@@ -135,8 +169,9 @@ internal object NativeUpdateReports {
             }catch(_:Exception){}finally{flushing.set(false)}
         }
     }
-    private fun send(o:JSONObject):Boolean{
-        val c=URL(endpoint).openConnection() as HttpsURLConnection
+    private fun send(o:JSONObject,route:String="aoqat_update_submit"):Boolean{
+        require(route in setOf("aoqat_update_submit","aoqat_update_feedback_submit","aoqat_update_withdraw"))
+        val c=URL(endpoint+route).openConnection() as HttpsURLConnection
         try{
             c.instanceFollowRedirects=false;c.connectTimeout=8000;c.readTimeout=8000;c.requestMethod="POST";c.doOutput=true
             c.setRequestProperty("apikey",apiKey);c.setRequestProperty("Content-Type","application/json")
