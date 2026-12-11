@@ -55,6 +55,12 @@ internal object NativeUpdateReports {
     }
     private fun append(c:Context,o:JSONObject,base:Int,target:Int,state:String,error:String=""){
         if(base<160||target<=base||target>999999)return
+        val seen=o.optJSONArray("seenTargets")?:JSONArray()
+        if(state=="detected"){
+            if((0 until seen.length()).any{seen.optInt(it)==target})return
+            if(seen.length()>=64)seen.remove(0)
+            seen.put(target);o.put("seenTargets",seen)
+        }
         val seq=o.optLong("seq")+1
         val q=o.getJSONArray("queue")
         // Keep most recent bounded events if offline for a long period.

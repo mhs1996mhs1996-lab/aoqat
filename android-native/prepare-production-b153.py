@@ -185,6 +185,15 @@ def main():
         release[name]=after.encode("utf-8")
         if name!="js/android-ui-fixes.js":
             bundle=replace_one(bundle,before.strip(),after.strip(),"B164 bundled "+name)
+    # Candidate-only opt-in report settings in the main APK, not the public web or pilot assets.
+    privacy_anchor="    wrap.append(intro,summary);"
+    privacy_button=privacy_anchor+"""
+    if(window.AndroidNative?.updateReportSettingsAvailable?.()){
+      const b=document.createElement("button");b.type="button";b.className="main-action";b.textContent="تقارير التحديثات الاختيارية";b.onclick=()=>window.AndroidNative.openUpdateReportSettings();wrap.append(b);
+    }"""
+    report_name="js/web-menu-order.js"
+    release[report_name]=replace_one(release[report_name].decode("utf-8"),privacy_anchor,privacy_button,"main report settings").encode("utf-8")
+    bundle=replace_one(bundle,privacy_anchor,privacy_button,"bundled main report settings")
     release[bundle_name]=bundle.encode("utf-8")
     assert "configureQuietSettings" in corrected and ".focus(" not in corrected
     assert release["index.html"]==approved["index.html"]

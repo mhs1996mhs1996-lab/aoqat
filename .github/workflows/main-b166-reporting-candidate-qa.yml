@@ -1,0 +1,34 @@
+name: B166 reporting candidate validation — no release
+on:
+  push:
+    branches: [feature/main-b166-update-reporting-20261211]
+permissions:
+  contents: read
+jobs:
+  qa:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Source and native security regressions
+        run: |
+          python3 security/check-no-private-keys.py
+          python3 security/check-sacred-content.py
+          node tests/main-b155-quiet-controls.test.cjs
+          python3 tests/native-delta-generator-check.py
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17'}
+      - uses: gradle/actions/setup-gradle@v4
+        with: {gradle-version: '8.9'}
+      - name: Compile and native tests
+        run: gradle -p android-native --no-daemon :app:testDebugUnitTest :app:assembleRelease
+      - name: Verify packaged consent control
+        run: |
+          python3 - <<'PY'
+          import zipfile
+          with zipfile.ZipFile('android-native/app/build/outputs/apk/release/app-release-unsigned.apk') as z:
+              for n in ['assets/www/js/web-menu-order.js','assets/www/js/apk-startup-bundle.js']:
+                  assert b'openUpdateReportSettings' in z.read(n),n
+          PY
+          node tests/main-b163-calendar-help.test.cjs android-native/app/src/main/assets/www/js/settings-help-live.js
+          node tests/main-b164-bag-footer.test.cjs android-native/app/src/main/assets/www/js
