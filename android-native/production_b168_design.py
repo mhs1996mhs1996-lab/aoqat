@@ -21,14 +21,19 @@ def menu(text):
     }
     showShortButtonHelp(wrap,DESIGN_HELP);
     openSub("إعدادات التصميم والشكل",wrap,"main");''')
+    text=one(text,'b.innerHTML=icon+" <span>"+label+"</span>";wrap.appendChild(b);','designAppearanceLabel(b,icon,label);wrap.appendChild(b);')
+    text=one(text,"b.textContent='📱 مشاركة التصميم';b.onclick=savePhone;wrap.appendChild(b);","designAppearanceLabel(b,'📱','مشاركة التصميم');b.onclick=savePhone;wrap.appendChild(b);")
     start=text.index("  function widgetAppearanceView(){")
     end=text.index("  function homeCardsEditorView(){",start)
-    text=text[:start]+'''  function designAppearanceButton(parent,id,icon,label,onclick){
-    const b=document.createElement("button");b.type="button";b.id=id;b.className="main-action aoqat-design-nav";
+    text=text[:start]+'''  function designAppearanceLabel(b,icon,label){
+    b.classList.add("aoqat-design-nav");
     const mark=document.createElement("span");mark.className="aoqat-design-mark";mark.textContent=icon;mark.setAttribute("aria-hidden","true");
     const title=document.createElement("span");title.className="aoqat-design-label";title.textContent=label;
-    const arrow=document.createElement("span");arrow.className="aoqat-design-arrow";arrow.textContent="‹";arrow.setAttribute("aria-hidden","true");
-    b.append(mark,title,arrow);b.onclick=onclick;parent.append(b);
+    b.replaceChildren(mark,title);
+  }
+  function designAppearanceButton(parent,id,icon,label,onclick){
+    const b=document.createElement("button");b.type="button";b.id=id;b.className="main-action";
+    designAppearanceLabel(b,icon,label);b.onclick=onclick;parent.append(b);
   }
 '''+text[end:]
     text=one(text,'openSub("بطاقات الشاشة الرئيسية",panel,"cardsLock");','openSub("بطاقات الشاشة الرئيسية",panel,"settings");')
@@ -49,10 +54,9 @@ def menu(text):
     anchor='      "#aoqatWidgetAppearance select,#aoqatWidgetAppearance input[type=color]'
     i=text.index(anchor)
     css=[
-      '#webSettingsTemp .aoqat-design-nav{display:grid!important;grid-template-columns:34px minmax(0,1fr) 18px!important;align-items:center!important;gap:9px!important;min-height:52px!important;padding:8px 10px!important;border-radius:12px!important;direction:rtl!important}',
-      '#webSettingsTemp .aoqat-design-mark{display:grid;place-items:center;width:34px;height:34px;border:1px solid var(--wt-border,#c5d5c8);border-radius:9px;background:var(--wt-surface,#fffaf0);font-size:19px!important}',
-      '#webSettingsTemp .aoqat-design-label{min-width:0;overflow-wrap:break-word;font-size:15px!important;line-height:1.5!important}',
-      '#webSettingsTemp .aoqat-design-arrow{font-size:24px!important;text-align:center;line-height:1}',
+      '#webSubBody #webSettingsTemp > button.main-action.aoqat-design-nav{box-sizing:border-box!important;display:flex!important;flex-direction:row!important;align-items:center!important;justify-content:flex-start!important;gap:9px!important;width:100%!important;min-width:0!important;min-height:52px!important;height:auto!important;margin:0!important;padding:8px 12px 8px 57px!important;border-radius:12px!important;direction:rtl!important;text-align:right!important;white-space:normal!important}',
+      '#webSubBody #webSettingsTemp > button.main-action.aoqat-design-nav .aoqat-design-mark{display:grid!important;place-items:center;flex:0 0 34px!important;width:34px!important;height:34px!important;margin:0!important;border:1px solid var(--wt-border,#c5d5c8);border-radius:9px;background:var(--wt-surface,#fffaf0);font-size:19px!important}',
+      '#webSubBody #webSettingsTemp > button.main-action.aoqat-design-nav .aoqat-design-label{flex:1 1 0!important;min-width:0!important;margin:0!important;text-align:right!important;overflow-wrap:break-word;font-size:15px!important;line-height:1.5!important}',
       '#aoqatAppAppearance{box-sizing:border-box!important;min-width:0!important;padding:9px!important;border-radius:12px!important}',
       '#aoqatAppAppearance .wt-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:8px!important}',
       '#aoqatAppAppearance .wt-card{min-width:0!important;min-height:60px!important;border-radius:10px!important;overflow-wrap:break-word!important;white-space:normal!important;font-size:12px!important;line-height:1.45!important}',

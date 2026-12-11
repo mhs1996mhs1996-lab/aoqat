@@ -1,7 +1,7 @@
-name: B169 owner test unsigned APK — no distribution
+name: B170 owner test unsigned APK — no distribution
 on:
   push:
-    branches: [test/main-b169-surface-digits-20261211]
+    branches: [test/main-b170-unified-design-buttons-20261211]
 permissions:
   contents: read
   actions: read
@@ -31,7 +31,7 @@ jobs:
           with zipfile.ZipFile('android-native/app/build/outputs/apk/release/app-release-unsigned.apk') as z:
               for n in ['assets/www/js/web-menu-order.js','assets/www/js/apk-startup-bundle.js']:
                   assert b'openUpdateReportSettings' in z.read(n),n
-                  assert '2.13.18 (بناء 169)' in z.read(n).decode(),n
+                  assert '2.13.19 (بناء 170)' in z.read(n).decode(),n
           PY
           node tests/main-b163-calendar-help.test.cjs android-native/app/src/main/assets/www/js/settings-help-live.js
           node tests/main-b164-bag-footer.test.cjs android-native/app/src/main/assets/www/js
@@ -42,15 +42,16 @@ jobs:
           node --check android-native/app/src/main/assets/www/js/web-settings-search-calendar.js
           node tests/main-b168-design-navigation.test.cjs android-native/app/src/main/assets/www/js
           node tests/main-b169-surface-digits.test.cjs android-native/app/src/main/assets/www/js
+          node tests/main-b170-design-buttons.test.cjs android-native/app/src/main/assets/www/js
       - name: Prepare owner test unsigned APK and SHA256
         run: |
           mkdir -p output
-          cp android-native/app/build/outputs/apk/release/app-release-unsigned.apk output/aoqat-main-b169-unsigned.apk
+          cp android-native/app/build/outputs/apk/release/app-release-unsigned.apk output/aoqat-main-b170-unsigned.apk
           cd output
-          sha256sum aoqat-main-b169-unsigned.apk > aoqat-main-b169-unsigned.apk.sha256
+          sha256sum aoqat-main-b170-unsigned.apk > aoqat-main-b170-unsigned.apk.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: aoqat-main-b169-unsigned
+          name: aoqat-main-b170-unsigned
           path: output/
           if-no-files-found: error
           compression-level: 0
@@ -67,6 +68,8 @@ jobs:
             run: 48632026579
           - base: 167
             run: 48849956291
+          - base: 169
+            run: 48856844986
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -77,12 +80,12 @@ jobs:
           path: old
       - uses: actions/download-artifact@v4
         with:
-          name: aoqat-main-b169-unsigned
+          name: aoqat-main-b170-unsigned
           path: new
       - name: Verify byte-exact reconstruction
-        run: python3 tools/unsigned-b${{ matrix.base }}-b169-rebuild.py
+        run: python3 tools/unsigned-b${{ matrix.base }}-b170-rebuild.py
       - uses: actions/upload-artifact@v4
         with:
-          name: aoqat-b${{ matrix.base }}-b169-small-unsigned-rebuild
+          name: aoqat-b${{ matrix.base }}-b170-small-unsigned-rebuild
           path: output/
           if-no-files-found: error
