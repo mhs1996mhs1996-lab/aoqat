@@ -65,7 +65,8 @@ class HomeWidgetRenderingTest {
 
     @Test fun combinedCountdownAndIqamaWidgetInflatesAsTwoSideBySidePills() {
         seed()
-        val view=PrayerCombinedWidget.views(c).apply(c,FrameLayout(c))
+        val quietTime=LocalDate.now().atTime(3,0).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val view=PrayerCombinedWidget.views(c,quietTime).apply(c,FrameLayout(c))
         val container=view.findViewById<android.widget.LinearLayout>(R.id.widget_combined_card)
         assertEquals("Two pills must be on the same horizontal row",android.widget.LinearLayout.HORIZONTAL,container.orientation)
         val nextPill=view.findViewById<android.widget.LinearLayout>(R.id.widget_combined_next_pill)
