@@ -1,0 +1,32 @@
+name: B165 to B166 owner smart update
+on:
+  push:
+    branches: [tools/b165-b166-unsigned-delta-20261211]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  small-download:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: aoqat-main-b165-unsigned
+          run-id: 48632026579
+          github-token: ${{ github.token }}
+          path: old
+      - uses: actions/download-artifact@v4
+        with:
+          name: aoqat-main-b166-unsigned
+          run-id: 48819900412
+          github-token: ${{ github.token }}
+          path: new
+      - name: Validate exact artifact hashes and reconstruct locally
+        run: python3 tools/unsigned-b165-b166-rebuild.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aoqat-b165-b166-small-unsigned-rebuild
+          path: output/
+          if-no-files-found: error
