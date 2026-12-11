@@ -1020,6 +1020,14 @@ class MainActivity : Activity() {
                 }
             }
         }}
+        @JavascriptInterface fun readSurfaceDigits(surface:String):String =
+            SurfaceDigits.read(this@MainActivity,surface)
+        @JavascriptInterface fun configureSurfaceDigits(surface:String,mode:String):Boolean {
+            if(BuildConfig.OWNER_PILOT_ENABLED || !SurfaceDigits.save(this@MainActivity,surface,mode))return false
+            if(surface==SurfaceDigits.HOME)runCatching{PrayerWidget.update(this@MainActivity)}
+            else if(LockScreenPrayer.enabled(this@MainActivity))runCatching{LockScreenPrayer.showNow(this@MainActivity)}
+            return true
+        }
         @JavascriptInterface fun readWidgetAppearance():String =
             WidgetAppearance.all(this@MainActivity).toString()
         @JavascriptInterface fun configureWidgetAppearance(json:String):Boolean =

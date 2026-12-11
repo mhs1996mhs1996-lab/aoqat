@@ -220,7 +220,7 @@ class IqamaCountdownWidget:AppWidgetProvider(){
             val elapsedId=R.id.widget_iqama_elapsed_counter
             fun stopped(id:Int) {
                 v.setChronometer(id,SystemClock.elapsedRealtime(),"%s",false)
-                v.setTextViewText(id,"00:00")
+                v.setTextViewText(id,SurfaceDigits.format(c,SurfaceDigits.HOME,"00:00"))
             }
             if(active!=null){
                 val threshold=active.at+IqamaNativeScheduler.durations(c,active.id).beforeMs
@@ -295,7 +295,7 @@ class NextPrayerService:Service(){
             val description=if(iqama!=null)iqama.title else "مواقيت الصلاة في الحويجة"
             val views=RemoteViews(c.packageName,R.layout.notification_lock_next)
             views.setTextViewText(R.id.lock_prayer_title,title)
-            views.setTextViewText(R.id.lock_prayer_fallback,fallback)
+            views.setTextViewText(R.id.lock_prayer_fallback,SurfaceDigits.format(c,SurfaceDigits.LOCK,fallback))
             views.setViewVisibility(R.id.lock_iqama_row,
                 if(iqama!=null)android.view.View.VISIBLE else android.view.View.GONE)
             if(iqama!=null){

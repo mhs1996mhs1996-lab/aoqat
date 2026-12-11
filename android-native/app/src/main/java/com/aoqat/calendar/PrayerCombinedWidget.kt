@@ -48,7 +48,7 @@ class PrayerCombinedWidget:AppWidgetProvider(){
             }else if(boundary==null) {
                 v.setChronometerCountDown(iqamaCounter,true)
                 v.setChronometer(iqamaCounter,SystemClock.elapsedRealtime(),"%s",false)
-                v.setTextViewText(iqamaCounter,"00:00")
+                v.setTextViewText(iqamaCounter,SurfaceDigits.format(c,SurfaceDigits.HOME,"00:00"))
             }else if(now<boundary){
                 v.setChronometer(iqamaCounter,SystemClock.elapsedRealtime()+boundary-now,"%s",true)
                 v.setChronometerCountDown(iqamaCounter,true)

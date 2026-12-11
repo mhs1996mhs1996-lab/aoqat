@@ -149,14 +149,14 @@ object WidgetAppearance {
         views.setInt(rootId,"setBackgroundResource",bgResource(item(c,kind).optString("background","transparent")))
         val l=group(c,kind,"labels")
         for((id,p) in labels){
-            views.setTextViewText(id,styled(p.first,l))
+            views.setTextViewText(id,styled(SurfaceDigits.format(c,SurfaceDigits.HOME,p.first),l))
             views.setTextColor(id,color(l.optString("color","white")))
             views.setTextViewTextSize(id,TypedValue.COMPLEX_UNIT_SP,size(l,p.second))
         }
     }
     fun decorateNumber(c:Context,views:RemoteViews,id:Int,kind:String,text:String,base:Float){
         val n=group(c,kind,"numbers")
-        views.setTextViewText(id,styled(text,n))
+        views.setTextViewText(id,styled(SurfaceDigits.format(c,SurfaceDigits.HOME,text),n))
         views.setTextColor(id,color(n.optString("color","white")))
         views.setTextViewTextSize(id,TypedValue.COMPLEX_UNIT_SP,size(n,base))
     }
@@ -164,7 +164,7 @@ object WidgetAppearance {
     fun decorateCell(c:Context,views:RemoteViews,id:Int,kind:String,label:String,time:String,base:Float){
         val l=group(c,kind,"labels")
         val n=group(c,kind,"numbers")
-        val value=SpannableString("$label\n$time")
+        val value=SpannableString("$label\n"+SurfaceDigits.format(c,SurfaceDigits.HOME,time))
         val split=label.length
         val cut=split+1
         value.setSpan(TypefaceSpan(family(l.optString("font","sans"))),0,split,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)

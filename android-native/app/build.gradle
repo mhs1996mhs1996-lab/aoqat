@@ -35,8 +35,8 @@ android {
         applicationId 'com.aoqat.calendar'
         minSdk 26
         targetSdk 34
-        versionCode 168 // Design and appearance navigation
-        versionName '2.13.17'
+        versionCode 169 // Separate surface numeral preferences
+        versionName '2.13.18'
     }
 
     buildFeatures { buildConfig true }
