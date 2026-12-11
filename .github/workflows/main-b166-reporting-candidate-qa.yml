@@ -10,6 +10,7 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
       - name: Source and native security regressions
         run: |
           python3 security/check-no-private-keys.py
