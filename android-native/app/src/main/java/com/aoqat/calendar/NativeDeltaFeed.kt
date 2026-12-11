@@ -48,6 +48,7 @@ internal object NativeDeltaFeed {
         require(allowed(c))
         val build=c.packageManager.getPackageInfo(c.packageName,0).versionCode
         val m=manifest(build)
+        NativeRolloutPolicy.requireAllowed(c,m)
         val apk=java.io.File(c.applicationInfo.sourceDir)
         require(c.applicationInfo.splitSourceDirs.isNullOrEmpty() && apk.length()==m.getLong("baseSize") && NativeDeltaCodec.hash(apk)==m.getString("baseSha256"))
         return m

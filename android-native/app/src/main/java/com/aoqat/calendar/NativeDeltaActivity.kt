@@ -38,6 +38,8 @@ class NativeDeltaActivity:Activity(){
     private var offeredInstaller=false
     @Volatile private var reportTarget=0
     @Volatile private var reportSha=""
+    @Volatile private var rolloutManifest:JSONObject?=null
+    private var policyChecking=false
     private val dir get()=File(cacheDir,"native-delta")
     private val build get()=packageManager.getPackageInfo(packageName,0).versionCode
     private fun allowed()=!BuildConfig.OWNER_PILOT_ENABLED&&packageName=="com.aoqat.calendar"&&BuildConfig.BUILD_TYPE=="release"
@@ -69,7 +71,7 @@ class NativeDeltaActivity:Activity(){
         val uri=inputUri
         retry.visibility=View.GONE;install.visibility=View.GONE;progress.visibility=View.VISIBLE;progress.progress=0
         if(!processing.compareAndSet(false,true)){showError("هناك تحديث قيد الفحص بالفعل.");retry.visibility=View.VISIBLE;return}
-        reportTarget=0;reportSha="";busy=true;lastProgress=-1;lastPaint=0;phase("U01","فحص بيانات التحديث",0)
+        reportTarget=0;reportSha="";rolloutManifest=null;busy=true;lastProgress=-1;lastPaint=0;phase("U01","فحص بيانات التحديث",0)
         worker.execute{
             try{
                 val cutoff=System.currentTimeMillis()-86400000L
@@ -78,6 +80,7 @@ class NativeDeltaActivity:Activity(){
                 val msg=if(online){
                     phase("U01","فحص بيانات التحديث",2)
                     val m=NativeDeltaFeed.manifest(build)
+                    NativeRolloutPolicy.requireAllowed(this,m);rolloutManifest=m
                     reportTarget=m.getInt("targetBuild")
                     NativeUpdateReports.record(this,build,reportTarget,"downloading")
                     prepare(m){file->
@@ -98,6 +101,8 @@ class NativeDeltaActivity:Activity(){
                 prepare(null){file->file.outputStream().use{out->contentResolver.openInputStream(uri)!!.use{NativeDeltaCodec.copyBounded(it,out,NativeDeltaCodec.MAX_PATCH+16400)}}}
                 }
                 runOnUiThread{if(!isFinishing&&!isDestroyed){busy=false;progress.progress=100;result.text=msg;install.visibility=View.VISIBLE;pendingAutoInstall=true;maybeAutoInstall()}}
+            }catch(e:NativeRolloutPolicy.Blocked){
+                runOnUiThread{if(!isFinishing&&!isDestroyed){showError("التحديث غير متاح لهذه الدفعة حالياً أو تعذر التحقق من سياسة التوزيع.");retry.visibility=View.VISIBLE}}
             }catch(_:Exception){
                 val code=stageCode;val text=NativeDeltaProgress.error(code)
                 if(reportTarget>build)NativeUpdateReports.record(this,build,reportTarget,"failed",code)
@@ -192,7 +197,7 @@ class NativeDeltaActivity:Activity(){
         if(isFinishing||isDestroyed||!resumed)return
         pendingAutoInstall=false
         val apk=ready?.takeIf{it.isFile}?:return
-        if(busy||!allowed()||offeredInstaller)return
+        if(busy||!allowed()||offeredInstaller||policyChecking)return
         if(System.currentTimeMillis()>=expiresAt){showError("انتهت صلاحية ملف التحديث. اطلب ملفاً حديثاً.");return}
         if(!packageManager.canRequestPackageInstalls()){
             result.text="للمرة الأولى فقط، اسمح بتثبيت تحديثات أوقات الصلاة من هذا المصدر."
@@ -200,6 +205,26 @@ class NativeDeltaActivity:Activity(){
             catch(_:Exception){result.text="اسمح بالتثبيت من إعدادات الهاتف ثم اضغط متابعة."}
             return
         }
+        if(online&&build>=166){
+            val m=rolloutManifest?:return
+            policyChecking=true;install.isEnabled=false;result.text="جارٍ إعادة فحص سياسة التوزيع…"
+            worker.execute{
+                val permitted=try{NativeRolloutPolicy.requireAllowed(this,m);true}catch(_:Exception){false}
+                runOnUiThread{
+                    policyChecking=false
+                    if(isFinishing||isDestroyed)return@runOnUiThread
+                    install.isEnabled=true
+                    if(!permitted){result.text="التوزيع متوقف لهذه الدفعة أو تعذر التحقق منه.";return@runOnUiThread}
+                    if(!resumed||System.currentTimeMillis()>=expiresAt||ready!=apk)return@runOnUiThread
+                    launchInstaller(apk)
+                }
+            }
+            return
+        }
+        launchInstaller(apk)
+    }
+    private fun launchInstaller(apk:File){
+        if(isFinishing||isDestroyed||!resumed||offeredInstaller||System.currentTimeMillis()>=expiresAt)return
         try{
             val uri=FileProvider.getUriForFile(this,packageName+".native-delta",apk)
             offeredInstaller=true;result.text="تم التحقق. أكّد التثبيت في نافذة Android.";install.text="إعادة فتح المثبّت"
