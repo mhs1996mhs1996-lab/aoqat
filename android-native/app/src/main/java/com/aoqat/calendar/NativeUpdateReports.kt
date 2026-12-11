@@ -1,0 +1,142 @@
+package com.aoqat.calendar
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.*
+import android.os.Build
+import android.util.AtomicFile
+import org.json.*
+import java.io.File
+import java.net.URL
+import javax.net.ssl.HttpsURLConnection
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+
+/** Opt-in native update reports. Never affects prayer functionality or update authorization. */
+internal object NativeUpdateReports {
+    private const val endpoint="https://ytdvhiijxxaqofduorwm.supabase.co/rest/v1/rpc/aoqat_update_submit"
+    private const val apiKey="sb_publishable_dQRoxdwRJDDgWLze1U4ZqA_aaVlKC-1"
+    private val worker=Executors.newSingleThreadExecutor()
+    private val flushing=AtomicBoolean(false)
+    private var lastAttempt=0L
+    private fun store(c:Context)=AtomicFile(File(c.noBackupFilesDir,"native-update-reports-v1.json"))
+    private fun hash(s:String)=MessageDigest.getInstance("SHA-256").digest(s.toByteArray(Charsets.UTF_8)).joinToString(""){"%02x".format(it.toInt() and 255)}
+    private fun secret()=ByteArray(32).also{SecureRandom().nextBytes(it)}.joinToString(""){"%02x".format(it.toInt() and 255)}
+    private fun current(c:Context)=c.packageManager.getPackageInfo(c.packageName,0).versionCode
+    private fun read(c:Context):JSONObject?=try{JSONObject(String(store(c).readFully(),Charsets.UTF_8))}catch(_:Exception){null}
+    private fun write(c:Context,o:JSONObject){
+        val f=store(c);val out=f.startWrite()
+        try{out.write(o.toString().toByteArray(Charsets.UTF_8));f.finishWrite(out)}catch(e:Exception){f.failWrite(out);throw e}
+    }
+    @Synchronized fun enabled(c:Context)=NativeDeltaFeed.allowed(c)&&read(c)!=null
+    @Synchronized private fun enable(c:Context):JSONObject{
+        require(NativeDeltaFeed.allowed(c))
+        return read(c)?:JSONObject().put("id",UUID.randomUUID().toString()).put("secret",secret()).put("seq",0).put("queue",JSONArray()).also{write(c,it)}
+    }
+    @Synchronized private fun disable(c:Context){store(c).delete()}
+    fun settings(a:Activity){
+        if(!NativeDeltaFeed.allowed(a))return
+        val active=enabled(a)
+        val d=AlertDialog.Builder(a).setTitle("تقارير التحديثات الاختيارية")
+            .setMessage("بموافقتك فقط: نرسل نوع الجهاز وإصدار أندرويد وأرقام البناء وحالة التحديث ورمز الخطأ، بمعرّف تثبيت عشوائي. لا نرسل الاسم أو الموقع أو محفوظات القرآن. يتطلب الإرسال اعتماد رمز الربط من المالك. إيقاف المشاركة يحذف قائمة الإرسال والمعرّف محلياً؛ اطلب من المالك حذف التقارير السابقة. تعمل الصلاة بدون المشاركة.\n\nالحالة: "+if(active)"مفعّلة" else "متوقفة")
+            .setNegativeButton("إغلاق",null)
+        if(active)d.setNeutralButton("إيقاف المشاركة"){_,_->disable(a)}.setPositiveButton("عرض رمز الربط"){_,_->pairCode(a)}
+        else d.setPositiveButton("أوافق وأفعّل"){_,_->try{enable(a);pairCode(a)}catch(_:Exception){}}
+        d.show()
+    }
+    private fun pairCode(a:Activity){
+        val o=synchronized(this){read(a)}?:return
+        val code="production:"+o.getString("id")+":"+hash(o.getString("secret"))
+        AlertDialog.Builder(a).setTitle("رمز الربط للمالك").setMessage(code).setNegativeButton("إغلاق",null)
+            .setPositiveButton("نسخ"){_,_->(a.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("AOQAT",code));flush(a,true)}.show()
+    }
+    private fun append(c:Context,o:JSONObject,base:Int,target:Int,state:String,error:String=""){
+        if(base<160||target<=base||target>999999)return
+        val seq=o.optLong("seq")+1
+        val q=o.getJSONArray("queue")
+        // Keep most recent bounded events if offline for a long period.
+        if(q.length()>=128)q.remove(0)
+        q.put(JSONObject().put("channel","production").put("event_sequence",seq).put("base_build",base).put("target_build",target)
+            .put("installed_build",current(c)).put("state",state).put("error_code",error)
+            .put("device_model",("${Build.MANUFACTURER} ${Build.MODEL}").take(100)).put("android_sdk",Build.VERSION.SDK_INT))
+        o.put("seq",seq);write(c,o)
+    }
+    fun record(c:Context,base:Int,target:Int,state:String,error:String=""){
+        try{
+            synchronized(this){
+                if(!NativeDeltaFeed.allowed(c))return
+                val o=read(c)?:return
+                append(c,o,base,target,state,error)
+            }
+            flush(c)
+        }catch(_:Exception){}
+    }
+    fun pending(c:Context,base:Int,target:Int,sha:String){
+        try{
+            synchronized(this){
+                if(!NativeDeltaFeed.allowed(c))return
+                val o=read(c)?:return
+                if(!sha.matches(Regex("[0-9a-f]{64}")))return
+                o.put("pending",JSONObject().put("base",base).put("target",target).put("sha",sha))
+                append(c,o,base,target,"awaiting_install")
+            }
+            flush(c)
+        }catch(_:Exception){}
+    }
+    fun reconcile(c:Context){
+        if(!enabled(c))return
+        val ctx=c.applicationContext
+        worker.execute{
+            try{
+                val p=synchronized(this){read(ctx)?.optJSONObject("pending")}?:return@execute
+                val base=p.getInt("base");val target=p.getInt("target");val installed=current(ctx)
+                if(installed<target)return@execute
+                val matches=installed==target&&ctx.applicationInfo.splitSourceDirs.isNullOrEmpty()&&NativeDeltaCodec.hash(File(ctx.applicationInfo.sourceDir))==p.getString("sha")
+                synchronized(this){
+                    val o=read(ctx)?:return@synchronized
+                    if(o.optJSONObject("pending")?.toString()!=p.toString())return@synchronized
+                    o.remove("pending");append(ctx,o,base,target,if(matches)"installed" else "unknown",if(matches)"" else "UNKNOWN")
+                }
+            }catch(_:Exception){}finally{flush(ctx,true)}
+        }
+    }
+    fun flush(c:Context,force:Boolean=false){
+        if(!enabled(c))return
+        synchronized(this){
+            val now=android.os.SystemClock.elapsedRealtime()
+            if(!force&&lastAttempt!=0L&&now-lastAttempt<60000)return
+            if(!flushing.compareAndSet(false,true))return
+            lastAttempt=now
+        }
+        val ctx=c.applicationContext
+        worker.execute{
+            try{
+                repeat(128){
+                    val o=synchronized(this){read(ctx)}?:return@execute
+                    val event=o.getJSONArray("queue").optJSONObject(0)?:return@execute
+                    val payload=JSONObject().put("p_id",o.getString("id")).put("p_secret",o.getString("secret")).put("p_event",event)
+                    if(!send(payload))return@execute
+                    synchronized(this){
+                        val latest=read(ctx)?:return@synchronized
+                        if(latest.getString("id")!=o.getString("id"))return@synchronized
+                        val q=latest.getJSONArray("queue")
+                        if(q.optJSONObject(0)?.optLong("event_sequence")==event.getLong("event_sequence")){q.remove(0);write(ctx,latest)}
+                    }
+                }
+            }catch(_:Exception){}finally{flushing.set(false)}
+        }
+    }
+    private fun send(o:JSONObject):Boolean{
+        val c=URL(endpoint).openConnection() as HttpsURLConnection
+        try{
+            c.instanceFollowRedirects=false;c.connectTimeout=8000;c.readTimeout=8000;c.requestMethod="POST";c.doOutput=true
+            c.setRequestProperty("apikey",apiKey);c.setRequestProperty("Content-Type","application/json")
+            c.outputStream.use{it.write(o.toString().toByteArray(Charsets.UTF_8))}
+            if(c.responseCode!=200)return false
+            return c.inputStream.bufferedReader().use{it.readLine()=="true"}
+        }finally{c.disconnect()}
+    }
+}

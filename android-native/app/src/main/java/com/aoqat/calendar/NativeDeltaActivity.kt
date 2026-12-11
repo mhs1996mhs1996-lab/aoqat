@@ -36,6 +36,8 @@ class NativeDeltaActivity:Activity(){
     @Volatile private var ready:File?=null
     @Volatile private var expiresAt=0L
     private var offeredInstaller=false
+    @Volatile private var reportTarget=0
+    @Volatile private var reportSha=""
     private val dir get()=File(cacheDir,"native-delta")
     private val build get()=packageManager.getPackageInfo(packageName,0).versionCode
     private fun allowed()=!BuildConfig.OWNER_PILOT_ENABLED&&packageName=="com.aoqat.calendar"&&BuildConfig.BUILD_TYPE=="release"
@@ -67,7 +69,7 @@ class NativeDeltaActivity:Activity(){
         val uri=inputUri
         retry.visibility=View.GONE;install.visibility=View.GONE;progress.visibility=View.VISIBLE;progress.progress=0
         if(!processing.compareAndSet(false,true)){showError("هناك تحديث قيد الفحص بالفعل.");retry.visibility=View.VISIBLE;return}
-        busy=true;lastProgress=-1;lastPaint=0;phase("U01","فحص بيانات التحديث",0)
+        reportTarget=0;reportSha="";busy=true;lastProgress=-1;lastPaint=0;phase("U01","فحص بيانات التحديث",0)
         worker.execute{
             try{
                 val cutoff=System.currentTimeMillis()-86400000L
@@ -76,6 +78,8 @@ class NativeDeltaActivity:Activity(){
                 val msg=if(online){
                     phase("U01","فحص بيانات التحديث",2)
                     val m=NativeDeltaFeed.manifest(build)
+                    reportTarget=m.getInt("targetBuild")
+                    NativeUpdateReports.record(this,build,reportTarget,"downloading")
                     prepare(m){file->
                         var attempts=0
                         while(true){
@@ -96,6 +100,7 @@ class NativeDeltaActivity:Activity(){
                 runOnUiThread{if(!isFinishing&&!isDestroyed){busy=false;progress.progress=100;result.text=msg;install.visibility=View.VISIBLE;pendingAutoInstall=true;maybeAutoInstall()}}
             }catch(_:Exception){
                 val code=stageCode;val text=NativeDeltaProgress.error(code)
+                if(reportTarget>build)NativeUpdateReports.record(this,build,reportTarget,"failed",code)
                 runOnUiThread{if(!isFinishing&&!isDestroyed){showError("تعذر تجهيز التحديث ($code). $text\nتطبيقك الحالي لم يتغير.");retry.visibility=View.VISIBLE}}
             }finally{processing.set(false)}
         }
@@ -138,6 +143,8 @@ class NativeDeltaActivity:Activity(){
                 val manifest=JSONObject(String(json,Charsets.UTF_8))
                 NativeDeltaManifest.verify(manifest,build,System.currentTimeMillis())
                 if(expected!=null)require((NativeDeltaManifest.fields+"signature").all{manifest.getString(it)==expected.getString(it)})
+                reportTarget=manifest.getInt("targetBuild");reportSha=manifest.getString("targetSha256")
+                NativeUpdateReports.record(this,build,reportTarget,"downloaded")
                 phase("U04","مطابقة بصمة النسخة الحالية",30)
                 require(base.length()==manifest.getLong("baseSize")&&NativeDeltaCodec.hash(base){n->paint(NativeDeltaProgress.percent(n,base.length(),30,40))}==manifest.getString("baseSha256"))
                 phase("U03","فحص مساحة التجهيز",41)
@@ -155,6 +162,7 @@ class NativeDeltaActivity:Activity(){
             require(NativeDeltaCodec.hash(output){n->paint(NativeDeltaProgress.percent(n,m.getLong("targetSize"),86,96))}==m.getString("targetSha256"))
             phase("U09","فحص شهادة توقيع APK",97)
             verifyApk(output,m.getLong("targetBuild"))
+            NativeUpdateReports.record(this,build,reportTarget,"verified")
             phase("U10","تجهيز مثبت Android",99)
             val installDir=File(dir,"install").apply{mkdirs()}
             val apk=File(installDir,"verified-"+java.util.UUID.randomUUID()+".apk")
@@ -195,14 +203,15 @@ class NativeDeltaActivity:Activity(){
         try{
             val uri=FileProvider.getUriForFile(this,packageName+".native-delta",apk)
             offeredInstaller=true;result.text="تم التحقق. أكّد التثبيت في نافذة Android.";install.text="إعادة فتح المثبّت"
+            NativeUpdateReports.pending(this,build,reportTarget,reportSha)
             startActivityForResult(Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),1572)
-        }catch(_:Exception){offeredInstaller=false;result.text="تعذر فتح مثبت Android. لم تتغير النسخة الحالية."}
+        }catch(_:Exception){offeredInstaller=false;NativeUpdateReports.record(this,build,reportTarget,"failed","INSTALLER");result.text="تعذر فتح مثبت Android. لم تتغير النسخة الحالية."}
     }
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
         super.onActivityResult(requestCode,resultCode,data)
         if(requestCode==1571){
             if(packageManager.canRequestPackageInstalls()){pendingAutoInstall=true;maybeAutoInstall()}
-            else result.text="لم يُمنح إذن التثبيت. يمكنك المتابعة أو إغلاق النافذة."
+            else {NativeUpdateReports.record(this,build,reportTarget,"unknown","PERMISSION");result.text="لم يُمنح إذن التثبيت. يمكنك المتابعة أو إغلاق النافذة."}
         }
         if(requestCode==1572){offeredInstaller=false;result.text="إذا لم يتم التثبيت، يمكنك المحاولة مجدداً أو الإغلاق."}
     }

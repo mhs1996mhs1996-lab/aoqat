@@ -54,6 +54,8 @@ internal object NativeDeltaFeed {
     }
     fun check(a:Activity){
         if(!allowed(a))return
+        NativeUpdateReports.reconcile(a)
+        NativeUpdateReports.flush(a)
         NativeDeltaNotice.schedule(a)
         NativeDeltaNotice.clearObsolete(a)
         val now=android.os.SystemClock.elapsedRealtime()
@@ -63,6 +65,7 @@ internal object NativeDeltaFeed {
         worker.execute{
             try{
                 val m=compatible(a)
+                NativeUpdateReports.record(a, m.getInt("baseBuild"), m.getInt("targetBuild"), "detected")
                 NativeDeltaNotice.post(a,m)
                 a.runOnUiThread{
                     fun offer(attempt:Int){
@@ -75,7 +78,7 @@ internal object NativeDeltaFeed {
                         val size=String.format(java.util.Locale.US,"%.2f",m.getLong("patchSize")/1000000.0)
                         AlertDialog.Builder(a).setTitle("يتوفر تحديث جديد")
                             .setMessage("بناء B$target — تحديث تفاضلي بحجم $size ميگابايت تقريباً.")
-                            .setNegativeButton("لاحقاً",null)
+                            .setNegativeButton("لاحقاً"){_,_->NativeUpdateReports.record(a,m.getInt("baseBuild"),m.getInt("targetBuild"),"deferred")}
                             .setPositiveButton("تحديث الآن"){_,_->a.startActivity(Intent(a,NativeDeltaActivity::class.java).setAction(ACTION))}
                             .show()
                     }

@@ -1,0 +1,2 @@
+# Candidate only — no version bump or publication
+Production telemetry is opt-in and owner-paired; no reporting in existing B165 installations. SQL activation and end-to-end verification pending. Installation success requires exact target APK SHA on a subsequent launch. Existing pilot channel and prayer features remain unchanged. A missing installer result is not a success or failure. Revocation deletes the local queue; remote deletion, expiry and automatic enrollment require further work.

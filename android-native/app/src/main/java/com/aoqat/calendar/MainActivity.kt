@@ -1040,6 +1040,8 @@ class MainActivity : Activity() {
             else Toast.makeText(this@MainActivity,"أضف البطاقة من قائمة الأدوات المصغّرة في شاشة الهاتف",Toast.LENGTH_LONG).show()
         }}
         @JavascriptInterface fun pinPrayerWidget(){runOnUiThread{val manager=android.appwidget.AppWidgetManager.getInstance(this@MainActivity);if(manager.isRequestPinAppWidgetSupported)manager.requestPinAppWidget(ComponentName(this@MainActivity,PrayerWidget::class.java),null,null)else Toast.makeText(this@MainActivity,"أضف ودجت أوقات الصلاة من قائمة الودجات في الشاشة الرئيسية",Toast.LENGTH_LONG).show()}}
+        @JavascriptInterface fun updateReportSettingsAvailable():Boolean=NativeDeltaFeed.allowed(this@MainActivity)
+        @JavascriptInterface fun openUpdateReportSettings(){runOnUiThread{NativeUpdateReports.settings(this@MainActivity)}}
         @JavascriptInterface fun openQibla(){runOnUiThread{startActivity(Intent(this@MainActivity,QiblaActivity::class.java))}}
         @JavascriptInterface fun readQuietModeStatus():String = AdhanPlaybackService.quietStatus(this@MainActivity).toString()
         @JavascriptInterface fun hasQuietPolicyAccess():Boolean =

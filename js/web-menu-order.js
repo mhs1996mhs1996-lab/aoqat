@@ -293,6 +293,9 @@
     summary.textContent="توضح هذه السياسة المعلومات المحلية والاتصالات الاختيارية والخدمات الخارجية. تختلف الإمكانات باختلاف نسخة التطبيق والجهاز.";
     summary.style.cssText="margin:0 0 9px;font-size:13px";
     wrap.append(intro,summary);
+    if(window.AndroidNative?.updateReportSettingsAvailable?.()){
+      const b=document.createElement("button");b.type="button";b.className="main-action";b.textContent="تقارير التحديثات الاختيارية";b.onclick=()=>window.AndroidNative.openUpdateReportSettings();wrap.append(b);
+    }
     for(const entry of PRIVACY_SECTIONS){
       const section=document.createElement("section");section.style.cssText="border:1px solid var(--wt-border,#d7dfd9);border-radius:11px;background:var(--wt-surface,#fff);padding:10px 12px;margin:8px 0";
       const h=document.createElement("h3");h.textContent=entry.title;h.style.cssText="font-size:15px;margin:0 0 5px;line-height:1.55";
