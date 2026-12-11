@@ -1,7 +1,7 @@
-name: B167 owner test unsigned APK — no distribution
+name: B168 owner test unsigned APK — no distribution
 on:
   push:
-    branches: [test/main-b167-widget-friday-repair-20261211]
+    branches: [test/main-b168-design-appearance-20261211]
 permissions:
   contents: read
   actions: read
@@ -31,19 +31,25 @@ jobs:
           with zipfile.ZipFile('android-native/app/build/outputs/apk/release/app-release-unsigned.apk') as z:
               for n in ['assets/www/js/web-menu-order.js','assets/www/js/apk-startup-bundle.js']:
                   assert b'openUpdateReportSettings' in z.read(n),n
-                  assert '2.13.16 (بناء 167)' in z.read(n).decode(),n
+                  assert '2.13.17 (بناء 168)' in z.read(n).decode(),n
           PY
           node tests/main-b163-calendar-help.test.cjs android-native/app/src/main/assets/www/js/settings-help-live.js
           node tests/main-b164-bag-footer.test.cjs android-native/app/src/main/assets/www/js
+      - name: Verify B168 navigation in packaged components
+        run: |
+          node --check android-native/app/src/main/assets/www/js/web-menu-order.js
+          node --check android-native/app/src/main/assets/www/js/apk-startup-bundle.js
+          node --check android-native/app/src/main/assets/www/js/web-settings-search-calendar.js
+          node tests/main-b168-design-navigation.test.cjs android-native/app/src/main/assets/www/js
       - name: Prepare owner test unsigned APK and SHA256
         run: |
           mkdir -p output
-          cp android-native/app/build/outputs/apk/release/app-release-unsigned.apk output/aoqat-main-b167-unsigned.apk
+          cp android-native/app/build/outputs/apk/release/app-release-unsigned.apk output/aoqat-main-b168-unsigned.apk
           cd output
-          sha256sum aoqat-main-b167-unsigned.apk > aoqat-main-b167-unsigned.apk.sha256
+          sha256sum aoqat-main-b168-unsigned.apk > aoqat-main-b168-unsigned.apk.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: aoqat-main-b167-unsigned
+          name: aoqat-main-b168-unsigned
           path: output/
           if-no-files-found: error
           compression-level: 0
@@ -53,22 +59,29 @@ jobs:
     needs: qa
     runs-on: ubuntu-22.04
     timeout-minutes: 20
+    strategy:
+      matrix:
+        include:
+          - base: 165
+            run: 48632026579
+          - base: 167
+            run: 48849956291
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: aoqat-main-b165-unsigned
-          run-id: 48632026579
+          name: aoqat-main-b${{ matrix.base }}-unsigned
+          run-id: ${{ matrix.run }}
           github-token: ${{ github.token }}
           path: old
       - uses: actions/download-artifact@v4
         with:
-          name: aoqat-main-b167-unsigned
+          name: aoqat-main-b168-unsigned
           path: new
-      - name: Verify exact reconstruction and size for admin app
-        run: python3 tools/unsigned-b165-b167-rebuild.py
+      - name: Verify byte-exact reconstruction
+        run: python3 tools/unsigned-b${{ matrix.base }}-b168-rebuild.py
       - uses: actions/upload-artifact@v4
         with:
-          name: aoqat-b165-b167-small-unsigned-rebuild
+          name: aoqat-b${{ matrix.base }}-b168-small-unsigned-rebuild
           path: output/
           if-no-files-found: error
