@@ -5,6 +5,8 @@ import org.junit.Test
 import java.security.KeyPairGenerator
 import java.security.Signature
 import java.util.Base64
+@org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
+@org.robolectric.annotation.Config(sdk=[34])
 class NativeRolloutPolicyTest {
     @Test fun signedPolicyIsBoundToTargetAndTime(){
         val pair=KeyPairGenerator.getInstance("EC").apply{initialize(256)}.generateKeyPair()
