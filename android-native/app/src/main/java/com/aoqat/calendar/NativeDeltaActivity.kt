@@ -102,7 +102,7 @@ class NativeDeltaActivity:Activity(){
                 }
                 runOnUiThread{if(!isFinishing&&!isDestroyed){busy=false;progress.progress=100;result.text=msg;install.visibility=View.VISIBLE;pendingAutoInstall=true;maybeAutoInstall()}}
             }catch(e:NativeRolloutPolicy.Blocked){
-                runOnUiThread{if(!isFinishing&&!isDestroyed){showError("التحديث غير متاح لهذه الدفعة حالياً أو تعذر التحقق من سياسة التوزيع.");retry.visibility=View.VISIBLE}}
+                runOnUiThread{if(!isFinishing&&!isDestroyed){busy=false;showError("التحديث غير متاح لهذه الدفعة حالياً أو تعذر التحقق من سياسة التوزيع.");retry.visibility=View.VISIBLE}}
             }catch(_:Exception){
                 val code=stageCode;val text=NativeDeltaProgress.error(code)
                 if(reportTarget>build)NativeUpdateReports.record(this,build,reportTarget,"failed",code)

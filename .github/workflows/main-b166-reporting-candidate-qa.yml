@@ -1,4 +1,4 @@
-name: B166 reporting candidate validation — no release
+name: B166 owner test unsigned APK — no distribution
 on:
   push:
     branches: [feature/main-b166-update-reporting-20261211]
@@ -30,6 +30,19 @@ jobs:
           with zipfile.ZipFile('android-native/app/build/outputs/apk/release/app-release-unsigned.apk') as z:
               for n in ['assets/www/js/web-menu-order.js','assets/www/js/apk-startup-bundle.js']:
                   assert b'openUpdateReportSettings' in z.read(n),n
+                  assert '2.13.15 (بناء 166)' in z.read(n).decode(),n
           PY
           node tests/main-b163-calendar-help.test.cjs android-native/app/src/main/assets/www/js/settings-help-live.js
           node tests/main-b164-bag-footer.test.cjs android-native/app/src/main/assets/www/js
+      - name: Prepare owner test unsigned APK and SHA256
+        run: |
+          mkdir -p output
+          cp android-native/app/build/outputs/apk/release/app-release-unsigned.apk output/aoqat-main-b166-unsigned.apk
+          cd output
+          sha256sum aoqat-main-b166-unsigned.apk > aoqat-main-b166-unsigned.apk.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aoqat-main-b166-unsigned
+          path: output/
+          if-no-files-found: error
+          compression-level: 0
