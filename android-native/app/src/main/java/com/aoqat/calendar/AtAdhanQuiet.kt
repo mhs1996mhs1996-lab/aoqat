@@ -25,26 +25,7 @@ object AtAdhanQuiet {
         val (begin,end)=window(AdhanSchedule.settings(c),prayerId,prayerAt) ?: return
         val now=System.currentTimeMillis()
         if(now !in begin until end)return
-        val settings=AdhanSchedule.settings(c)
-        val soundEnabled=settings.optBoolean("enabled") &&
-            (settings.optJSONObject("modes")?.optString(prayerId,"sound") ?: "sound")=="sound"
-        // Do not mute the phone during the actual recitation or its cold start.
-        if(AdhanPlaybackService.running ||
-            (soundEnabled && now-prayerAt<45000L &&
-                !AdhanSchedule.started(c,prayerId,prayerAt))) {
-            AdhanSchedule.alarm(c,60790+PrayerTimes.ids.indexOf(prayerId),
-                "ADHAN_QUIET",now+15000L,PrayerTimes.Prayer(prayerId,prayerAt,false))
-            return
-        }
-        if(!AdhanPlaybackService.activateQuiet(c,end,begin,preserveUserDnd=true,managedWindow=true) && now+15000L<end)
-            AdhanSchedule.alarm(c,60790+PrayerTimes.ids.indexOf(prayerId),"ADHAN_QUIET",now+15000L,PrayerTimes.Prayer(prayerId,prayerAt,false))
+        PrayerQuietEngine.start(c,PrayerQuietPlan.Window(begin,end))
     }
 
-    fun ownsActiveRinger(c: Context, prayerId: String, prayerAt: Long): Boolean {
-        val (begin,end)=window(AdhanSchedule.settings(c),prayerId,prayerAt) ?: return false
-        val now=System.currentTimeMillis()
-        if(now !in begin until end)return false
-        val prefs=c.getSharedPreferences("adhan_ringer",Context.MODE_PRIVATE)
-        return prefs.getBoolean("changed",false) && prefs.getLong("end",0L)>now
-    }
 }

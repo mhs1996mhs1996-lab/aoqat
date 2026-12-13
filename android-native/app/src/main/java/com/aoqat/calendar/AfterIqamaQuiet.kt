@@ -36,21 +36,7 @@ object AfterIqamaQuiet {
         val times=window(AdhanSchedule.settings(c),prayerId,prayerAt,countdown.beforeMinutes,countdown.afterMinutes) ?: return
         val now=System.currentTimeMillis()
         if (now !in times.first until times.second) return
-        // A short iqama window must never silence a still-playing adhan.
-        // Recheck after 15 seconds, preserving the original absolute end time.
-        if (AdhanPlaybackService.running) {
-            AdhanSchedule.alarm(c, 60590 + PrayerTimes.ids.indexOf(prayerId), "IQAMA_QUIET", now + 15000L,
-                PrayerTimes.Prayer(prayerId,prayerAt,false))
-            return
-        }
-        // Only change the ringtone, never substitute or overwrite the user's
-        // scheduled Do Not Disturb policy (e.g. 23:20–07:00).
-        val applied=AdhanPlaybackService.activateQuiet(c,times.second,times.first,preserveUserDnd=true,managedWindow=true)
-        // A transient OEM rejection must not silently drop an entire window.
-        // Retry against the same absolute end, never extend the user's time.
-        if(!applied && now+15000L<times.second)
-            AdhanSchedule.alarm(c,60590+PrayerTimes.ids.indexOf(prayerId),"IQAMA_QUIET",now+15000L,
-                PrayerTimes.Prayer(prayerId,prayerAt,false))
+        PrayerQuietEngine.start(c,PrayerQuietPlan.Window(times.first,times.second))
     }
 
     fun onCountdownComplete(c: Context, prayerAt: Long) {
@@ -59,10 +45,10 @@ object AfterIqamaQuiet {
         // can close the service or the user can dismiss it before the boundary.
         // A stale event must never restore a newer prayer's quiet period.
         if(state.getLong("prayerAt",0L)!=prayerAt) {
-            AdhanPlaybackService.restoreRingerIfExpired(c)
+            PrayerQuietEngine.recover(c)
             return
         }
         // A display-only completion must not restore sound early.
-        AdhanPlaybackService.restoreRingerIfExpired(c)
+        PrayerQuietEngine.recover(c)
     }
 }

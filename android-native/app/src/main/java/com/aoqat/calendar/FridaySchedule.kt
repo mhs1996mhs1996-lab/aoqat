@@ -23,14 +23,11 @@ object FridaySchedule {
         for(i in 0..59)am.cancel(pi(c,76000+i,"FRAME"))
         for(i in 0..9){am.cancel(pi(c,76100+i,"QUIET"));am.cancel(pi(c,76200+i,"END"))}
         for(i in 0..19){val id=76300+i;val p=PendingIntent.getBroadcast(c,id,Intent(c,AdhanReceiver::class.java).setAction("PLAY"),PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE);if(p!=null){am.cancel(p);p.cancel()}}
-        restoreIfExpired(c)
-        if(!enabled(c)){c.stopService(Intent(c,FridayNotificationService::class.java));restore(c);return}
+        if(!enabled(c)){c.stopService(Intent(c,FridayNotificationService::class.java));return}
         val now=System.currentTimeMillis();val f=config(c)
         val iq=c.getSharedPreferences("iqama_service_state",Context.MODE_PRIVATE)
         if(iq.getBoolean("active",false)&&suppress(c,iq.getString("prayerId","")?:"",iq.getLong("prayerAt",0)))IqamaPersistentNotification.hide(c)
         val pa=PrayerAlarm.prefs(c);if(pa.getString("activeId","")=="dhuhr"&&LocalDate.now().dayOfWeek==DayOfWeek.FRIDAY)c.stopService(Intent(c,PrayerAlarmService::class.java))
-        val activeQuiet=PrayerTimes.events(c).filter{it.friday}.firstOrNull{val t=timing(c,it.at);val before=if(f.optString("quietTiming")=="custom")f.optInt("quietBefore",15).coerceIn(0,180)else 15;now>=t.first-before*60000L&&now<t.end}
-        if(activeQuiet==null||!f.optBoolean("quiet",true))restore(c)else quiet(c,activeQuiet.at)
         PrayerTimes.events(c).filter{it.friday}.forEachIndexed{index,p->
             val t=timing(c,p.at)
             if(t.end<=now)return@forEachIndexed
@@ -38,14 +35,11 @@ object FridaySchedule {
             listOf(t.start,t.first,t.second).forEachIndexed{phase,time->if(time>now)alarm(c,76000+index*4+phase,"FRAME",time,p.at)}
             if(FridayCycle.frame(t,now)!=null)alarm(c,76000+index*4+3,"FRAME",now+100,p.at)
             alarm(c,76200+index,"END",t.end,p.at)
-            val before=if(f.optString("quietTiming")=="custom")f.optInt("quietBefore",15).coerceIn(0,180) else 15
-            if(f.optBoolean("quiet",true))alarm(c,76100+index,"QUIET",maxOf(t.first-before*60000L,now+100),p.at)
             for((n,id,time,key) in listOf(Adhan(0,"fridayFirst",t.first,"firstSound"),Adhan(1,"fridaySecond",t.second,"secondSound"))){
                 val event=PrayerTimes.Prayer(id,time,true)
                 if(f.optBoolean(key,true)&&time>now)AdhanSchedule.alarm(c,76300+index*2+n,"PLAY",time,event)
             }
         }
-        if(!f.optBoolean("quiet",true))restore(c)
     }
     private data class Adhan(val n: Int,val id: String,val time: Long,val key: String)
     // The Friday service exists only to display the legacy clock. Its independent
@@ -63,37 +57,11 @@ object FridaySchedule {
         IqamaPersistentNotification.ensureChannel(c)
         c.startForegroundService(Intent(c,FridayNotificationService::class.java).putExtra("at",at))
     }
-    fun quiet(c: Context,at: Long){
-        val f=config(c);val t=timing(c,at);if(!enabled(c)||!f.optBoolean("quiet",true)||System.currentTimeMillis()>=t.end)return
-        val nm=c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager;if(!nm.isNotificationPolicyAccessGranted)return
-        val am=c.getSystemService(Context.AUDIO_SERVICE) as AudioManager;val p=c.getSharedPreferences("friday_quiet",Context.MODE_PRIVATE)
-        try {
-            if(!p.getBoolean("active",false))p.edit().putInt("ringer",am.ringerMode).putInt("filter",nm.currentInterruptionFilter).putBoolean("active",true).commit()
-            // One selector, two exclusive modes; do not activate both.
-            val mode=if(f.optString("quietMode","silent")=="dnd") "dnd" else "silent"
-            if(p.getString("mode","")!=mode) {
-                restore(c)
-                p.edit().putInt("ringer",am.ringerMode).putInt("filter",nm.currentInterruptionFilter).putBoolean("active",true).commit()
-            }
-            if(mode=="dnd") nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALARMS)
-            else am.ringerMode=AudioManager.RINGER_MODE_SILENT
-            p.edit().putString("mode",mode).putLong("end",t.end).commit()
-        }catch(_:SecurityException){restore(c)}
-    }
-    fun restoreIfExpired(c: Context){val p=c.getSharedPreferences("friday_quiet",Context.MODE_PRIVATE);if(p.getBoolean("active",false)&&p.getLong("end",0)<=System.currentTimeMillis())restore(c)}
-    fun restore(c: Context){val p=c.getSharedPreferences("friday_quiet",Context.MODE_PRIVATE);if(!p.getBoolean("active",false))return
-        val am=c.getSystemService(Context.AUDIO_SERVICE) as AudioManager;val nm=c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        try {
-            val mode=p.getString("mode","")
-            if(mode=="dnd" || mode=="combined") {
-                if(nm.isNotificationPolicyAccessGranted && nm.currentInterruptionFilter==NotificationManager.INTERRUPTION_FILTER_ALARMS) nm.setInterruptionFilter(p.getInt("filter",NotificationManager.INTERRUPTION_FILTER_ALL))
-            }
-            if(mode!="dnd" && am.ringerMode==AudioManager.RINGER_MODE_SILENT) am.ringerMode=p.getInt("ringer",AudioManager.RINGER_MODE_NORMAL)
-            p.edit().clear().commit()
-        }catch(_:SecurityException){}
-    }
+    fun quiet(c:Context,at:Long){PrayerQuietPlan.friday(config(c),at)?.let{PrayerQuietEngine.start(c,it)}}
+    fun restoreIfExpired(c:Context)=PrayerQuietEngine.recover(c)
+    fun restore(c:Context)=PrayerQuietEngine.restore(c)
 }
-class FridayReceiver: BroadcastReceiver(){override fun onReceive(c: Context,i: Intent){val at=i.getLongExtra("at",0);when(i.action){"FRAME"->FridaySchedule.start(c,at);"QUIET"->FridaySchedule.quiet(c,at);"END"->{val saved=c.getSharedPreferences("friday_cycle",Context.MODE_PRIVATE).getLong("at",0);if(saved==at)c.stopService(Intent(c,FridayNotificationService::class.java));FridaySchedule.restoreIfExpired(c)}}}}
+class FridayReceiver: BroadcastReceiver(){override fun onReceive(c: Context,i: Intent){val at=i.getLongExtra("at",0);when(i.action){"FRAME"->FridaySchedule.start(c,at);"QUIET"->PrayerQuietEngine.reconcile(c);"END"->{val saved=c.getSharedPreferences("friday_cycle",Context.MODE_PRIVATE).getLong("at",0);if(saved==at)c.stopService(Intent(c,FridayNotificationService::class.java));PrayerQuietEngine.reconcile(c)}}}}
 class FridayNotificationService: Service(){
     private val handler=Handler(Looper.getMainLooper());private var at=0L;private var wake: PowerManager.WakeLock?=null
     private val update=Runnable{reconcile()}

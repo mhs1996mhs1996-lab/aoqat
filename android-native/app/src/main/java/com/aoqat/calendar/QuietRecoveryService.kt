@@ -53,7 +53,7 @@ class QuietRecoveryService:Service(){
         val end=p.getLong("end",0L)
         val now=System.currentTimeMillis()
         if(end<=now){
-            AdhanPlaybackService.restoreRingerIfExpired(this)
+            PrayerQuietEngine.recover(this)
             if(!p.getBoolean("changed",false)){stopSelf();return}
             // A denied or transient OEM change must leave ownership intact.
             // Retry at short intervals without extending the configured end.

@@ -258,12 +258,13 @@ class BootReceiver : BroadcastReceiver() {
         PrayerAlarm.ids.forEach { PrayerAlarmNotice.showSnoozed(context,it) }
         OfflinePrayerSync.install(context)
         IqamaNativeScheduler.scheduleCached(context)
+        if (intent?.action == Intent.ACTION_BOOT_COMPLETED || intent?.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+            AdhanPlaybackService.restoreVolume(context)
+            PrayerAudioDnd.restore(context)
+        }
         AdhanSchedule.schedule(context)
         PrayerAlarm.schedule(context)
-        if (intent?.action == Intent.ACTION_BOOT_COMPLETED) AdhanPlaybackService.restoreVolume(context)
-        AdhanPlaybackService.restoreRingerIfExpired(context)
-        // Reboot / in-place upgrade must not strand user DND in an audio-only exception.
-        PrayerAudioDnd.restore(context)
+        PrayerQuietEngine.recover(context)
         PrayerWidget.update(context)
         if (LockScreenPrayer.enabled(context)) LockScreenPrayer.showNow(context)
         else if (AdhanSchedule.settings(context).optBoolean("persistent")) NextPrayerService.start(context)

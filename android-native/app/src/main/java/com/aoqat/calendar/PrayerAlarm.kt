@@ -77,7 +77,7 @@ object PrayerAlarm {
     }
     fun start(c:Context,id:String,count:Int=0,preview:Boolean=false){ContextCompat.startForegroundService(c,Intent(c,PrayerAlarmService::class.java).putExtra("id",id).putExtra("count",count).putExtra("preview",preview))}
 }
-class PrayerAlarmReceiver:BroadcastReceiver(){override fun onReceive(c:Context,i:Intent){val id=i.getStringExtra("id")?:return;if(id=="refresh"){val pending=goAsync();Thread{try{IqamaNativeScheduler.refresh(c);PrayerAlarm.schedule(c)}finally{pending.finish()}}.start();return};val count=i.getIntExtra("count",0);if(PrayerAlarm.claim(c,id,i.getLongExtra("at",0),count)){try{PrayerAlarm.start(c,id,count)}catch(e:Exception){PrayerAlarm.release(c,id,i.getLongExtra("at",0));android.util.Log.e("PrayerAlarm","Cannot start alarm: $id",e)};PrayerAlarm.schedule(c)}}}
+class PrayerAlarmReceiver:BroadcastReceiver(){override fun onReceive(c:Context,i:Intent){val id=i.getStringExtra("id")?:return;if(id=="refresh"){val pending=goAsync();Thread{try{IqamaNativeScheduler.refresh(c);PrayerAlarm.schedule(c)}finally{pending.finish()}}.start();return};val count=i.getIntExtra("count",0);if(PrayerAlarm.claim(c,id,i.getLongExtra("at",0),count)){if(!PrayerSoundPolicy.allowed(c,id,true)){PrayerAlarm.cancelSnooze(c,id);PrayerAlarm.finish(c,id);PrayerAlarm.schedule(c);return};try{PrayerAlarm.start(c,id,count)}catch(e:Exception){PrayerAlarm.release(c,id,i.getLongExtra("at",0));android.util.Log.e("PrayerAlarm","Cannot start alarm: $id",e)};PrayerAlarm.schedule(c)}}}
 class PrayerAlarmActionReceiver:BroadcastReceiver(){override fun onReceive(c:Context,i:Intent){
     val id=i.getStringExtra("id")?:return
     if(id !in PrayerAlarm.ids)return

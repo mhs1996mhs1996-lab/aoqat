@@ -25,150 +25,12 @@ class AdhanPlaybackService : Service(), SensorEventListener {
             try { if(am.getStreamVolume(AudioManager.STREAM_ALARM)==p.getInt("applied",-1))am.setStreamVolume(AudioManager.STREAM_ALARM,p.getInt("previous",0),0) } catch(_:SecurityException) { }
             p.edit().clear().commit()
         }
-        private fun auditQuiet(c:Context, result:String, scheduledStart:Long=0L, deadline:Long=0L) {
-            c.getSharedPreferences("adhan_quiet_diagnostics",Context.MODE_PRIVATE).edit()
-                .putString("result",result).putLong("at",System.currentTimeMillis())
-                .apply { if(scheduledStart>0L)putLong("scheduledStart",scheduledStart)
-                         if(deadline>0L)putLong("end",deadline) }.commit()
-        }
-        fun quietStatus(c:Context):JSONObject {
-            val nm=c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            val am=c.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-            val active=c.getSharedPreferences("adhan_ringer",Context.MODE_PRIVATE)
-            val history=c.getSharedPreferences("adhan_quiet_diagnostics",Context.MODE_PRIVATE)
-            val clock=c.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-            return JSONObject()
-                .put("permission",nm.isNotificationPolicyAccessGranted)
-                .put("exactAlarm",android.os.Build.VERSION.SDK_INT<31 || clock.canScheduleExactAlarms())
-                .put("ringer",am.ringerMode)
-                .put("dnd",nm.currentInterruptionFilter)
-                .put("appOwnsQuiet",active.getBoolean("changed",false))
-                .put("activeUntil",active.getLong("end",0L))
-                .put("lastResult",history.getString("result","never"))
-                .put("lastAt",history.getLong("at",0L))
-                .put("scheduledStart",history.getLong("scheduledStart",0L))
-                .put("deadline",history.getLong("end",0L))
-        }
-        // Never lift the user's DND filter to make a ringer change.
-        private fun switchRingerPreservingDnd(am:AudioManager,nm:NotificationManager,target:Int):Boolean {
-            val filter=nm.currentInterruptionFilter
-            try { am.ringerMode=target } catch(_:Exception) { return false }
-            if(nm.currentInterruptionFilter!=filter)try{nm.setInterruptionFilter(filter)}catch(_:Exception){}
-            return am.ringerMode==target && nm.currentInterruptionFilter==filter
-        }
-        @Synchronized fun activateQuiet(c:Context,end:Long,scheduledStart:Long=0L,preserveUserDnd:Boolean=true,managedWindow:Boolean=true):Boolean {
-            val now=System.currentTimeMillis()
-            if(end<=now || scheduledStart>now)return false
-            val nm=c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            if(!nm.isNotificationPolicyAccessGranted){auditQuiet(c,"permission_missing",scheduledStart,end);return false}
-            val clock=c.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-            if(Build.VERSION.SDK_INT>=31&&!clock.canScheduleExactAlarms()){auditQuiet(c,"exact_alarm_missing",scheduledStart,end);return false}
-            val am=c.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-            val p=c.getSharedPreferences("adhan_ringer",Context.MODE_PRIVATE)
-            val manual=c.getSharedPreferences("adhan_quiet_manual",Context.MODE_PRIVATE)
-            if(manual.getLong("until",0)>now)return true
-            if(p.getBoolean("changed",false)&&p.getLong("end",0)<=now)restoreRinger(c)
-            val owned=p.getBoolean("changed",false)
-            if(owned&&p.getLong("end",0)<=now)return false
-            if(owned && am.ringerMode!=AudioManager.RINGER_MODE_SILENT){
-                manual.edit().putLong("until",maxOf(end,p.getLong("end",0))).commit()
-                if(!p.getBoolean("dndApplied",false))p.edit().clear().commit()
-                auditQuiet(c,"manual_override",scheduledStart,end);return true
-            }
-            val until=if(owned)maxOf(end,p.getLong("end",0)) else end
-            if(!owned && am.ringerMode==AudioManager.RINGER_MODE_SILENT){auditQuiet(c,"already_silent",scheduledStart,end);return true}
-            if(!AdhanSchedule.scheduleSoundRecovery(c,until,true)){auditQuiet(c,"recovery_alarm_failed",scheduledStart,end);return false}
-            if(owned){
-                p.edit().putLong("end",until).putBoolean("managedWindow",managedWindow).commit()
-                QuietRecoveryService.ensure(c)
-                auditQuiet(c,"active",scheduledStart,until);return true
-            }
-            val previous=am.ringerMode
-            val filter=nm.currentInterruptionFilter
-            // Persist recovery state before the system change.
-            if(!p.edit().putBoolean("changed",true).putInt("previous",previous)
-                .putInt("previousFilter",filter).putBoolean("dndApplied",false)
-                .putLong("end",until).putBoolean("managedWindow",managedWindow).commit())return false
-            if(!switchRingerPreservingDnd(am,nm,AudioManager.RINGER_MODE_SILENT)){
-                switchRingerPreservingDnd(am,nm,previous)
-                if(nm.currentInterruptionFilter!=filter)try{nm.setInterruptionFilter(filter)}catch(_:Exception){}
-                if(am.ringerMode==previous && nm.currentInterruptionFilter==filter)p.edit().clear().commit()
-                else {p.edit().putLong("end",now).putBoolean("dndApplied",nm.currentInterruptionFilter!=filter && nm.currentInterruptionFilter==NotificationManager.INTERRUPTION_FILTER_NONE).commit();AdhanSchedule.scheduleSoundRecovery(c,now+15000L,false)}
-                auditQuiet(c,"failed",scheduledStart,end);return false
-            }
-            QuietRecoveryService.ensure(c)
-            auditQuiet(c,"applied",scheduledStart,until);return true
-        }
-        @Synchronized fun reconcileManagedQuiet(c:Context,end:Long?) {
-            val p=c.getSharedPreferences("adhan_ringer",Context.MODE_PRIVATE)
-            if(!p.getBoolean("changed",false))return
-            if(!p.getBoolean("managedWindow",false)){restoreRinger(c);return}
-            if(end==null || end<=System.currentTimeMillis()){
-                restoreRinger(c)
-            }else{
-                // User edited the duration while this app owns the quiet mode.
-                // A shorter duration replaces, rather than extends, its alarm.
-                try{
-                    if(AdhanSchedule.scheduleSoundRecovery(c,end,false)){p.edit().putLong("end",end).commit();QuietRecoveryService.ensure(c)}
-                }catch(e:Exception){android.util.Log.e("IqamaQuiet","Unable to update quiet end",e)}
-            }
-        }
-        @Synchronized fun restoreRinger(c: Context) {
-            val p=c.getSharedPreferences("adhan_ringer",Context.MODE_PRIVATE)
-            if(!p.getBoolean("changed",false))return
-            val am=c.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-            val nm=c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            var ringerRestored=true
-            var dndRestored=true
-            val previous=p.getInt("previous",AudioManager.RINGER_MODE_NORMAL)
-            try {
-                if(previous!=AudioManager.RINGER_MODE_SILENT &&
-                    am.ringerMode==AudioManager.RINGER_MODE_SILENT) {
-                    // Restore NORMAL or VIBRATE even while the user's DND
-                    // schedule is active; never leave ringer stuck in SILENT.
-                    ringerRestored=switchRingerPreservingDnd(am,nm,previous)
-                }
-            } catch (e: Exception) {
-                ringerRestored=false
-                android.util.Log.w("IqamaQuiet","Will retry restoring previous ringer mode",e)
-            }
-            if(p.getBoolean("dndApplied",false)) {
-                try {
-                    if(nm.isNotificationPolicyAccessGranted &&
-                        nm.currentInterruptionFilter==NotificationManager.INTERRUPTION_FILTER_NONE) {
-                        val filter=p.getInt("previousFilter",NotificationManager.INTERRUPTION_FILTER_ALL)
-                        nm.setInterruptionFilter(filter)
-                        dndRestored=nm.currentInterruptionFilter==filter
-                    } else if(!nm.isNotificationPolicyAccessGranted) dndRestored=false
-                } catch (e: Exception) {
-                    dndRestored=false
-                    android.util.Log.w("IqamaQuiet","Will retry restoring previous DND mode",e)
-                }
-            }
-            if(ringerRestored && dndRestored) {
-                // Do not clear ownership while the system still reports the
-                // stuck SILENT. Respect manual changes to NORMAL/VIBRATE by the user.
-                ringerRestored=(previous==AudioManager.RINGER_MODE_SILENT || am.ringerMode!=AudioManager.RINGER_MODE_SILENT)
-            }
-            if(ringerRestored && dndRestored) {
-                auditQuiet(c,"restored")
-                p.edit().clear().commit()
-                AdhanSchedule.cancelSoundRecovery(c)
-                QuietRecoveryService.stop(c)
-            } else {
-                auditQuiet(c,"restore_failed")
-                // Never discard the saved previous sound mode after a failed
-                // restoration. Retry from a native alarm even with the app closed.
-                try { AdhanSchedule.scheduleSoundRecovery(c,System.currentTimeMillis()+15000L,false) }
-                catch (e: Exception) { android.util.Log.e("IqamaQuiet","Cannot schedule restore retry",e) }
-            }
-        }
-        @Synchronized fun restoreRingerIfExpired(c: Context) {
-            val p=c.getSharedPreferences("adhan_ringer",Context.MODE_PRIVATE)
-            val end=p.getLong("end",0)
-            if(end>0 && end<=System.currentTimeMillis())restoreRinger(c)
-            else if(end>0 && p.getBoolean("changed",false)){AdhanSchedule.scheduleSoundRecovery(c,end,false);QuietRecoveryService.ensure(c)}
-        }
+        fun quietStatus(c:Context)=PrayerQuietEngine.quietStatus(c)
+        @Suppress("UNUSED_PARAMETER")
+        fun activateQuiet(c:Context,end:Long,scheduledStart:Long=0L,preserveUserDnd:Boolean=true,managedWindow:Boolean=true)=
+            PrayerQuietEngine.applyWindow(c,PrayerQuietPlan.Window(scheduledStart,end))
+        fun restoreRinger(c:Context)=PrayerQuietEngine.restore(c)
+        fun restoreRingerIfExpired(c:Context)=PrayerQuietEngine.recover(c)
     }
     private var player: MediaPlayer?=null
     private var focus: AudioFocusRequest?=null
@@ -241,6 +103,7 @@ class AdhanPlaybackService : Service(), SensorEventListener {
         if(!preview&&FridaySchedule.suppress(this,prayer,intent?.getLongExtra("prayerAt",0)?:0)){stopSelf();return START_NOT_STICKY}
         if(special&&!preview){val f=config.optJSONObject("friday")?:JSONObject();config.put("enabled",f.optBoolean("enabled")&&f.optBoolean(if(prayer=="fridayFirst")"firstSound" else "secondSound",true));config.put("modes",JSONObject().put("friday","sound"));config.put("afterSilent",0);config.put("overrideSilent",true);config.put("vibrate",false);config.put("screen",false);config.put("flip",false)}
         val mode=if(preview)"sound" else config.optJSONObject("modes")?.optString(if(special)"friday" else prayer,"sound")?:"sound"
+        if(!preview && PrayerQuietEngine.blocksAudio(this,prayer,prayerAt)){AdhanSchedule.confirmStarted(this,prayer,prayerAt);stopSelf();return START_NOT_STICKY}
         if(!preview && (!config.optBoolean("enabled") || mode=="silent")){stopSelf();return START_NOT_STICKY}
         if(!preview && !special && mode=="sound" && !PrayerSoundPolicy.allowed(this,prayer,false,prayerAt)){
             getSharedPreferences("adhan_delivery_diagnostics",MODE_PRIVATE).edit()
@@ -280,9 +143,8 @@ class AdhanPlaybackService : Service(), SensorEventListener {
         started=SystemClock.elapsedRealtime()
         if(config.optBoolean("flip"))sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let{sensors.registerListener(this,it,SensorManager.SENSOR_DELAY_NORMAL)}
         val am=getSystemService(AUDIO_SERVICE) as AudioManager
-        val override=if(special)true else PrayerSoundPolicy.chosen(config,prayer,"silent") || AtAdhanQuiet.ownsActiveRinger(this,prayer,prayerAt)
-        if(!preview && !override && am.ringerMode!=AudioManager.RINGER_MODE_NORMAL &&
-            !AtAdhanQuiet.ownsActiveRinger(this,prayer,prayerAt)){
+        val override=if(special)true else PrayerSoundPolicy.chosen(config,prayer,"silent")
+        if(!preview && !override && am.ringerMode!=AudioManager.RINGER_MODE_NORMAL){
             if(mode=="vibrate"||config.optBoolean("vibrate"))vibrate()
             handler.postDelayed({stopSelf()},4000)
             return START_NOT_STICKY
