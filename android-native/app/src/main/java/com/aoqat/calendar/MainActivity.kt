@@ -432,6 +432,17 @@ class MainActivity : Activity() {
         if(::webView.isInitialized)webView.evaluateJavascript("window.aoqatRefreshNativeReminders?.()",null)
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && ::webView.isInitialized) {
+            // A separate optional consent dialog, after the startup permission guide.
+            webView.postDelayed({
+                if (!isFinishing && !isDestroyed && hasWindowFocus())
+                    NativeUpdateReports.maybeAsk(this)
+            }, 3500L)
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         // Recheck at each foreground entry, subject to the five-minute throttle.

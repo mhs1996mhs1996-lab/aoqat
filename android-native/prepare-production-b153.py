@@ -31,7 +31,7 @@ WELCOME_TIMER_RELEASE='if(!window.AndroidNative?.configureAdhan||pilotPrivacyWel
 OLD_KEY='pilotPrivacyWelcomeSeenV1'
 NEW_KEY='aoqatPrivacyWelcomeSeenV1'
 PILOT_ABOUT='أوقات الصلاة في الحويجة وضواحيها · التجريبي 2.12 (بناء 150)'
-PRODUCTION_ABOUT='أوقات الصلاة في الحويجة وضواحيها · النسخة الرئيسية 2.13.25 (بناء 176)'
+PRODUCTION_ABOUT='أوقات الصلاة في الحويجة وضواحيها · النسخة الرئيسية 2.13.26 (بناء 177)'
 PILOT_ABOUT_ACTION='النسخة التجريبية تستقبل تحديثات OTA الموقّعة تلقائياً عند اتصال التطبيق بالإنترنت.'
 PRODUCTION_ABOUT_ACTION='النسخة الرئيسية تستقبل تحديثات OTA الآمنة والموقّعة بعد اعتمادها ونشرها على القناة الرئيسية.'
 
@@ -205,6 +205,8 @@ def main():
     bundle=apply_b172_quiet(release,bundle)
     from production_b175_menu import apply as apply_b175_menu
     bundle=apply_b175_menu(release,bundle)
+    from production_b177_privacy import apply as apply_b177_privacy
+    bundle=apply_b177_privacy(release,bundle,ROOT)
     release[bundle_name]=bundle.encode("utf-8")
     assert "configureQuietSettings" in corrected and ".focus(" not in corrected
     assert release["index.html"]==approved["index.html"]
