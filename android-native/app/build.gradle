@@ -35,8 +35,8 @@ android {
         applicationId 'com.aoqat.calendar'
         minSdk 26
         targetSdk 34
-        versionCode 172 // Independent prayer quiet engine
-        versionName '2.13.21'
+        versionCode 173 // Compact expandable update notification
+        versionName '2.13.22'
     }
 
     buildFeatures { buildConfig true }

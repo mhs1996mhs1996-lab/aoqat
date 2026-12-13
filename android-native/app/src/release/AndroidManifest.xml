@@ -2,6 +2,7 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <application>
         <service android:name=".NativeDeltaNoticeJob" android:exported="true" android:permission="android.permission.BIND_JOB_SERVICE"/>
+        <receiver android:name=".NativeDeltaNoticeLaterReceiver" android:exported="false"/>
         <activity android:name=".NativeDeltaActivity" android:exported="true"
             android:label="اوقات الصلاة في الحويجة" android:excludeFromRecents="true"
             android:configChanges="orientation|screenSize|keyboardHidden">

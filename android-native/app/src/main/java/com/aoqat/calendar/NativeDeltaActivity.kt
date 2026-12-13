@@ -24,6 +24,8 @@ class NativeDeltaActivity:Activity(){
     private lateinit var progress:ProgressBar
     private lateinit var retry:Button
     private var online=false
+    private var detailsMode=false
+    private lateinit var close:Button
     private var inputUri:Uri?=null
     @Volatile private var stageCode="U01"
     @Volatile private var stageText="فحص بيانات التحديث"
@@ -52,19 +54,50 @@ class NativeDeltaActivity:Activity(){
         window.decorView.systemUiVisibility=View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;layoutDirection=View.LAYOUT_DIRECTION_RTL;gravity=android.view.Gravity.CENTER;setPadding(dp(24),dp(24),dp(24),dp(24));setBackgroundColor(Color.rgb(248,250,252))}
         fun label(s:String,size:Float)=TextView(this).apply{text=s;textSize=size;gravity=android.view.Gravity.CENTER;setTextColor(Color.rgb(26,45,76));setPadding(0,dp(9),0,dp(9))}
-        panel.addView(label("تحديث أوقات الصلاة",23f))
+        detailsMode=intent.action==NativeDeltaNotice.DETAILS
+        panel.addView(label(if(detailsMode)"تفاصيل التحديث" else "تحديث أوقات الصلاة",23f))
         progress=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=100;isIndeterminate=false};panel.addView(progress,LinearLayout.LayoutParams(-1,dp(12)))
         result=label("جارٍ التحقق من ملف التحديث…",16f);panel.addView(result)
         install=Button(this).apply{text="متابعة التحديث";isAllCaps=false;visibility=View.GONE;setOnClickListener{installReady()}}
-        val close=Button(this).apply{text="إغلاق";isAllCaps=false;setOnClickListener{finish()}}
-        retry=Button(this).apply{text="إعادة المحاولة";isAllCaps=false;visibility=View.GONE;setOnClickListener{startWork()}}
+        close=Button(this).apply{text=if(detailsMode)"لاحقاً" else "إغلاق";isAllCaps=false;setTextColor(Color.rgb(53,92,166));setOnClickListener{
+            if(detailsMode&&reportTarget>build)NativeUpdateReports.record(this@NativeDeltaActivity,build,reportTarget,"deferred")
+            finish()
+        }}
+        retry=Button(this).apply{text="إعادة المحاولة";isAllCaps=false;visibility=View.GONE;setOnClickListener{if(detailsMode)loadDetails() else startWork()}}
         panel.addView(install);panel.addView(retry);panel.addView(close);setContentView(panel)
+        if(detailsMode){online=true;loadDetails();return}
         if(saved!=null){showError("أعد فتح التحديث من التطبيق أو مدير الملفات.");return}
         online=intent.action==NativeDeltaFeed.ACTION
         inputUri=try{incoming(intent)}catch(_:Exception){null}
         if(!online&&inputUri==null){showError("افتح ملف تحديث .aqd أو شاركه مع أوقات الصلاة.");return}
         if(online&&!NativeDeltaFeed.allowed(this)){finish();return}
         startWork()
+    }
+    private fun loadDetails(){
+        if(busy||!allowed())return
+        busy=true;reportTarget=0;install.visibility=View.GONE;retry.visibility=View.GONE
+        progress.visibility=View.GONE;result.text="جارٍ التحقق من توفر التحديث…"
+        worker.execute{
+            val m=try{NativeDeltaFeed.compatible(this)}catch(_:Exception){null}
+            runOnUiThread{
+                if(isFinishing||isDestroyed)return@runOnUiThread
+                busy=false
+                if(m==null){
+                    showError("لا يوجد تحديث متوافق حالياً، أو تعذر الاتصال. يمكنك إعادة المحاولة.")
+                    retry.visibility=View.VISIBLE
+                }else{
+                    reportTarget=m.getInt("targetBuild")
+                    val size=String.format(java.util.Locale.US,"%.2f",m.getLong("patchSize")/1000000.0)
+                    result.text="البناء الحالي: B$build\nالبناء الجديد: B$reportTarget\nحجم التحديث: $size MB\nتحديث تفاضلي مصغّر\nتم التحقق من بيانات التحديث"
+                    install.text="تحديث الآن";install.setTextColor(Color.rgb(53,92,166));install.visibility=View.VISIBLE
+                    install.setOnClickListener{
+                        detailsMode=false;close.text="إغلاق";install.text="متابعة التحديث"
+                        install.setOnClickListener{installReady()}
+                        startWork()
+                    }
+                }
+            }
+        }
     }
     private fun startWork(){
         if(busy||!allowed())return
