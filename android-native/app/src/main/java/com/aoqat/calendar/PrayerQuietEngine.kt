@@ -55,14 +55,14 @@ object PrayerQuietEngine {
         if(activeWindow(c,now)!=null)return true
         // Deterministic gate at delivery even if the quiet alarm and audio alarm race.
         if(at>0L && id in PrayerTimes.ids && !FridaySchedule.suppress(c,id,at))
-            return AtAdhanQuiet.window(AdhanSchedule.settings(c),id,at)?.let{now>=it.first&&now<it.second}==true
+            return AtAdhanQuiet.window(AdhanSchedule.settings(c),id,at)?.let{now>=it.first}==true
         if(at>0L && id in listOf("fridayFirst","fridaySecond"))
             return PrayerQuietPlan.friday(FridaySchedule.config(c),at+if(id=="fridayFirst")900_000L else 0L)?.active(now)==true
         return false
     }
     /** Both boundaries are registered before changing the device. Old request
      * codes are explicitly cancelled, including Friday's separate owner. */
-    fun schedule(c:Context){
+    @Synchronized fun schedule(c:Context){
         val now=System.currentTimeMillis()
         val s=AdhanSchedule.settings(c)
         val wanted=mutableSetOf<Pair<Int,String>>()
@@ -134,12 +134,13 @@ object PrayerQuietEngine {
         if(AdhanPlaybackService.running)AdhanPlaybackService.stop(c)
         if(PrayerAlarmAudio.running)c.stopService(Intent(c,PrayerAlarmService::class.java))
         PrayerAudioDnd.restore(c)
+        if(PrayerAudioDnd.hasActiveException(c)){auditQuiet(c,"audio_exception_restore_pending",w.start,w.end);return false}
         val owned=p.getBoolean("changed",false)
         val ringerOwned=p.getBoolean("ringerOwned",owned)
         val filterOwned=p.getBoolean("dndApplied",false)
         val appliedFilter=p.getInt("appliedFilter",NotificationManager.INTERRUPTION_FILTER_NONE)
         val until=if(owned&&!replaceDeadline)maxOf(w.end,p.getLong("end",0))else w.end
-        if(owned && ((ringerOwned && am.ringerMode!=AudioManager.RINGER_MODE_SILENT) ||
+        if(owned && p.getBoolean("verified",true) && ((ringerOwned && am.ringerMode!=AudioManager.RINGER_MODE_SILENT) ||
             (filterOwned && nm.currentInterruptionFilter!=appliedFilter))){
             if(!manual(c).edit().putLong("until",until).commit())return false
             // Restore only the other state that is still ours, not the user's new choice.
@@ -154,12 +155,14 @@ object PrayerQuietEngine {
         if(!owned&&!needsRinger&&!needsDnd){auditQuiet(c,"already_silent",w.start,until);return true}
         if(!AdhanSchedule.scheduleSoundRecovery(c,until,true)){auditQuiet(c,"recovery_alarm_failed",w.start,until);return false}
         val e=p.edit().putBoolean("changed",true).putLong("end",until).putBoolean("managedWindow",true)
+            .putBoolean("verified",false)
         if(!owned)e.putInt("previous",am.ringerMode).putInt("previousFilter",currentFilter)
             .putInt("previousRingVolume",am.getStreamVolume(AudioManager.STREAM_RING))
         e.putBoolean("ringerOwned",ringerOwned||needsRinger)
         // Commit intent before invoking the platform, including the possible
         // AudioManager-induced DND transition. Retain it if the process dies.
         if(needsDnd)e.putBoolean("dndApplied",true).putInt("appliedFilter",NotificationManager.INTERRUPTION_FILTER_ALARMS)
+        else if(needsRinger&&!filterOwned)e.putBoolean("dndApplied",true).putInt("appliedFilter",NotificationManager.INTERRUPTION_FILTER_NONE)
         if(!e.commit()){auditQuiet(c,"state_write_failed",w.start,until);return false}
         try{
             if(needsRinger){
@@ -178,10 +181,10 @@ object PrayerQuietEngine {
         if(afterFilter!=currentFilter)next.putBoolean("dndApplied",true).putInt("appliedFilter",afterFilter)
         else if(!filterOwned)next.putBoolean("dndApplied",false)
         if(afterRinger==AudioManager.RINGER_MODE_SILENT)next.putInt("appliedRingVolume",am.getStreamVolume(AudioManager.STREAM_RING))
-        if(!next.commit()){auditQuiet(c,"state_write_failed",w.start,until);return false}
         val ok=if(w.mode=="silent")afterRinger==AudioManager.RINGER_MODE_SILENT &&
             !(currentFilter!=NotificationManager.INTERRUPTION_FILTER_ALL && afterFilter==NotificationManager.INTERRUPTION_FILTER_ALL)
             else afterFilter in listOf(NotificationManager.INTERRUPTION_FILTER_ALARMS,NotificationManager.INTERRUPTION_FILTER_NONE)
+        if(!next.putBoolean("verified",ok).commit()){auditQuiet(c,"state_write_failed",w.start,until);return false}
         QuietRecoveryService.ensure(c)
         auditQuiet(c,if(ok)if(owned)"active" else "applied" else "failed",w.start,until)
         return ok
@@ -196,8 +199,11 @@ object PrayerQuietEngine {
         val filterOwned=p.getBoolean("dndApplied",false)
         val targetFilter=if(filterOwned&&currentFilter==p.getInt("appliedFilter",NotificationManager.INTERRUPTION_FILTER_NONE))oldFilter else currentFilter
         var ok=true
+        val shouldRestoreRinger=p.getBoolean("ringerOwned",true)&&am.ringerMode==AudioManager.RINGER_MODE_SILENT&&oldRinger!=AudioManager.RINGER_MODE_SILENT
+        // Persist restore targets so a partial OEM transition can be retried.
+        if(!p.edit().putBoolean("restoring",true).commit())return
         try{
-            if(p.getBoolean("ringerOwned",true)&&am.ringerMode==AudioManager.RINGER_MODE_SILENT&&oldRinger!=AudioManager.RINGER_MODE_SILENT){
+            if(shouldRestoreRinger){
                 val restoreVolume=p.contains("previousRingVolume")&&p.contains("appliedRingVolume")&&
                     am.getStreamVolume(AudioManager.STREAM_RING)==p.getInt("appliedRingVolume",-1)
                 am.ringerMode=oldRinger
@@ -208,14 +214,20 @@ object PrayerQuietEngine {
                 if(nm.isNotificationPolicyAccessGranted)nm.setInterruptionFilter(targetFilter)
                 else ok=false
             }
-            ok=ok&&nm.currentInterruptionFilter==targetFilter
+            ok=ok&&nm.currentInterruptionFilter==targetFilter&&(!shouldRestoreRinger||am.ringerMode==oldRinger)
         }catch(ex:Exception){ok=false;android.util.Log.w("PrayerQuiet","Restore requires retry",ex)}
         if(ok&&p.edit().clear().commit()){
             auditQuiet(c,"restored");AdhanSchedule.cancelSoundRecovery(c);QuietRecoveryService.stop(c)
         }else{
+            p.edit().putBoolean("verified",false).commit()
             auditQuiet(c,"restore_failed")
             AdhanSchedule.scheduleSoundRecovery(c,System.currentTimeMillis()+15_000L,false)
         }
+    }
+    fun retryUnverified(c:Context){
+        val p=prefs(c)
+        if(p.getBoolean("changed",false)&&!p.getBoolean("verified",true)&&p.getLong("end",0)>System.currentTimeMillis())
+            activeWindow(c)?.let{applyWindow(c,it,true)}
     }
     @Synchronized fun recover(c:Context){
         migrateFriday(c)

@@ -45,6 +45,7 @@ class AtAdhanQuietTest {
                 i.getLongExtra("prayerAt",0L)==expected } }
         assertNotNull("Tomorrow's exact Asr quiet alarm must exist even when today's is also scheduled",quiet)
         assertEquals(expected,quiet!!.triggerAtTime)
+        assertTrue("Restore boundary is registered before muting",alarms.any{a->shadowOf(a.operation).savedIntent.let{i->i.action=="QUIET_BOUNDARY"&&i.getStringExtra("prayerId")=="asr"&&i.getLongExtra("prayerAt",0)==expected}&&a.triggerAtTime==expected+15*60_000L})
         assertTrue("Sound is still opt-in",alarms.none { shadowOf(it.operation).savedIntent.action=="PLAY" })
     }
 }

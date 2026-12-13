@@ -52,6 +52,7 @@ class QuietRecoveryService:Service(){
         if(!p.getBoolean("changed",false)){stopSelf();return}
         val end=p.getLong("end",0L)
         val now=System.currentTimeMillis()
+        if(end>now)PrayerQuietEngine.retryUnverified(this)
         if(end<=now){
             PrayerQuietEngine.recover(this)
             if(!p.getBoolean("changed",false)){stopSelf();return}

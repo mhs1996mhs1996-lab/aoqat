@@ -21,7 +21,7 @@ import org.json.JSONArray
 object PrayerAudioDnd {
     private const val NAME="prayer_audio_dnd_session_v1"
     private const val SLOT=70888
-    private const val MAX_MS=10L*60000L
+    private const val MAX_MS=35L*60000L
     private const val ACTION="com.aoqat.calendar.RESTORE_DND_AUDIO"
 
     private fun pref(c:Context)=c.getSharedPreferences(NAME,Context.MODE_PRIVATE)
@@ -43,25 +43,31 @@ object PrayerAudioDnd {
         try {(c.getSystemService(Context.ALARM_SERVICE) as AlarmManager).cancel(pending(c))}
         catch(_:Exception){}
     }
+    fun hasActiveException(c:Context)=pref(c).getBoolean("active",false)
     fun effectiveDndFilter(c:Context):Int {
         val p=pref(c)
-        return if(p.getBoolean("active",false))
+        return if(p.getBoolean("active",false)&&nm(c).currentInterruptionFilter==NotificationManager.INTERRUPTION_FILTER_ALL)
             p.getInt("previous",NotificationManager.INTERRUPTION_FILTER_ALL)
         else nm(c).currentInterruptionFilter
     }
-    @Synchronized fun begin(c:Context,owner:String):Boolean {
+    @Synchronized fun begin(c:Context,owner:String,durationMs:Long=10L*60_000L):Boolean {
+        if(PrayerQuietEngine.blocksAudio(c))return false
         val n=nm(c);val p=pref(c)
+        val deadline=System.currentTimeMillis()+durationMs.coerceIn(60_000L,MAX_MS)
+        if(p.getBoolean("active",false)&&p.getLong("until",0L)<=System.currentTimeMillis())restore(c)
         if(p.getBoolean("active",false)){
             val previous=p.getStringSet("owners",emptySet())?.toMutableSet()?:mutableSetOf()
+            if(n.currentInterruptionFilter!=NotificationManager.INTERRUPTION_FILTER_ALL)return false
             previous.add(owner)
-            p.edit().putStringSet("owners",previous).commit()
-            return true
+            val until=maxOf(deadline,p.getLong("until",0))
+            if(!schedule(c,until))return false
+            return p.edit().putStringSet("owners",previous).putLong("until",until).commit()
         }
         val filter=n.currentInterruptionFilter
         val originalRinger=(c.getSystemService(Context.AUDIO_SERVICE) as AudioManager).ringerMode
         if(filter==NotificationManager.INTERRUPTION_FILTER_ALL)return true
         if(!n.isNotificationPolicyAccessGranted)return false
-        val end=System.currentTimeMillis()+MAX_MS
+        val end=deadline
         if(!schedule(c,end))return false
         if(!p.edit().putBoolean("active",true).putInt("previous",filter)
             .putLong("until",end).putInt("previousRinger",originalRinger)
@@ -70,7 +76,10 @@ object PrayerAudioDnd {
         }
         return try {
             n.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL)
-            if(n.currentInterruptionFilter==NotificationManager.INTERRUPTION_FILTER_ALL)true
+            if(n.currentInterruptionFilter==NotificationManager.INTERRUPTION_FILTER_ALL){
+                p.edit().putInt("appliedRinger",(c.getSystemService(Context.AUDIO_SERVICE) as AudioManager).ringerMode).commit()
+                true
+            }
             else {p.edit().clear().commit();cancel(c);false}
         }catch(e:Exception){
             android.util.Log.w("PrayerAudioDnd","Android refused DND audio exception",e)
@@ -92,20 +101,22 @@ object PrayerAudioDnd {
         val am=c.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         val oldRinger=p.getInt("previousRinger",am.ringerMode)
         try{
-            // The user may have changed DND manually during the audio.
-            // Never overwrite a new filter selected by the user.
-            if(n.currentInterruptionFilter==NotificationManager.INTERRUPTION_FILTER_ALL &&
-                n.isNotificationPolicyAccessGranted)
+            val current=n.currentInterruptionFilter
+            val ownsFilter=current==NotificationManager.INTERRUPTION_FILTER_ALL
+            if(!ownsFilter && current!=original){
+                // Manual DND change: relinquish the audio exception.
+                p.edit().clear().commit();cancel(c);return
+            }
+            val currentRinger=am.ringerMode
+            val targetRinger=if(currentRinger==p.getInt("appliedRinger",oldRinger))oldRinger else currentRinger
+            if(ownsFilter){
+                if(!n.isNotificationPolicyAccessGranted)throw SecurityException("DND access revoked")
                 n.setInterruptionFilter(original)
-            if(n.currentInterruptionFilter==original ||
-               n.currentInterruptionFilter!=NotificationManager.INTERRUPTION_FILTER_ALL){
-                // Temporarily lifting DND can also switch the ringer on some
-                // OEMs. Restore the user's previous ringer after DND is back.
-                if(am.ringerMode!=oldRinger)try{am.ringerMode=oldRinger}
-                    catch(e:Exception){android.util.Log.w("PrayerAudioDnd","Ringer restoration failed",e)}
-                if(am.ringerMode==oldRinger){
-                    p.edit().clear().commit();cancel(c);return
-                }
+            }
+            if(am.ringerMode!=targetRinger)am.ringerMode=targetRinger
+            if(n.currentInterruptionFilter!=original && n.isNotificationPolicyAccessGranted)n.setInterruptionFilter(original)
+            if(n.currentInterruptionFilter==original && am.ringerMode==targetRinger){
+                p.edit().clear().commit();cancel(c);return
             }
         }catch(e:Exception){android.util.Log.w("PrayerAudioDnd","DND restore delayed",e)}
         if(!schedule(c,System.currentTimeMillis()+60000L))

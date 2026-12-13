@@ -124,7 +124,8 @@ class PrayerAlarmService:Service(){
         if(!preview&&count<p.optInt("count",3))notification.addAction(Notification.Action.Builder(null,"غفوة ${p.optInt("snooze",10)} دقائق",action("SNOOZE")).build())
         // The alert must be explicitly enabled and screen waking is user-controlled.
         if(!preview && PhoneScreenAlerts.enabled(this)) notification.setFullScreenIntent(show,true)
-        startForeground(73100,notification.build());if(!preview&&PrayerSoundPolicy.chosen(AdhanSchedule.settings(this),id,"dnd",true))PrayerAudioDnd.begin(this,"prayer-alarm");val duration=if(preview)5000L else p.optInt("duration",5).coerceIn(1,30)*60000L
+        startForeground(73100,notification.build());val duration=if(preview)5000L else p.optInt("duration",5).coerceIn(1,30)*60000L
+        if(!preview&&PrayerSoundPolicy.chosen(AdhanSchedule.settings(this),id,"dnd",true))PrayerAudioDnd.begin(this,"prayer-alarm",duration+60_000L)
         wake?.let{if(it.isHeld)it.release()};wake=(getSystemService(POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"aoqat:prayerAlarm").apply{acquire(duration+10000)}
         val attrs=AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
         val am=getSystemService(AUDIO_SERVICE) as AudioManager;PrayerAlarmAudio.ensureAudible(this);focus?.let{am.abandonAudioFocusRequest(it)};focus=AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK).setAudioAttributes(attrs).setOnAudioFocusChangeListener{}.build();am.requestAudioFocus(focus!!)

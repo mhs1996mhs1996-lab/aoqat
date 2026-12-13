@@ -85,6 +85,15 @@ class PrayerSoundPolicyTest {
         assertFalse(c.getSharedPreferences("prayer_audio_dnd_session_v1",0).getBoolean("active",false))
     }
 
+    @Test fun scheduledSilentAtAdhanWinsOverManualAudibilitySwitches(){
+        settings()
+        val p=c.getSharedPreferences("adhan_settings",0)
+        val cfg=org.json.JSONObject(p.getString("settings","{}"))
+        cfg.put("atAdhanSilent",org.json.JSONObject().put("enabled",true).put("minutes",org.json.JSONObject().put("fajr",5)))
+        p.edit().putString("settings",cfg.toString()).commit()
+        val at=System.currentTimeMillis()-1000
+        assertFalse(PrayerSoundPolicy.allowed(c,"fajr",false,at))
+    }
     @Test fun declinedPolicyPermissionDoesNotChangeManualDnd() {
         settings()
         nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_NONE)
