@@ -35,8 +35,8 @@ android {
         applicationId 'com.aoqat.calendar'
         minSdk 26
         targetSdk 34
-        versionCode 175 // Integrated update notice and stable settings menu
-        versionName '2.13.24'
+        versionCode 176 // Consent-based automatic report enrollment
+        versionName '2.13.25'
     }
 
     buildFeatures { buildConfig true }

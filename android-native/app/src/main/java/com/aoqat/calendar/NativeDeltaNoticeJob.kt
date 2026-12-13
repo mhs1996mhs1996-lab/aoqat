@@ -14,13 +14,18 @@ class NativeDeltaNoticeJob:JobService(){
     override fun onStartJob(params:JobParameters):Boolean{
         if(!NativeDeltaFeed.allowed(this))return false
         NativeDeltaNotice.clearObsolete(this)
+        NativeUpdateReports.reconcile(this)
+        NativeUpdateReports.flush(this)
         if(!NativeDeltaNotice.enabled(this))return false
         val token=++generation
         executor.execute{
             val found=try{NativeDeltaFeed.compatible(this)}catch(_:Exception){null}
             main.post{
                 if(token==generation){
-                    if(found!=null)NativeDeltaNotice.post(this,found)
+                    if(found!=null){
+                        NativeUpdateReports.record(this,found.getInt("baseBuild"),found.getInt("targetBuild"),"detected")
+                        NativeDeltaNotice.post(this,found)
+                    }
                     jobFinished(params,false)
                 }
             }

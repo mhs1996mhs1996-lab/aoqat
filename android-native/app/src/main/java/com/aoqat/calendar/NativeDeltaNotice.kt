@@ -95,6 +95,7 @@ internal object NativeDeltaNotice {
                 .setAutoCancel(true).setOnlyAlertOnce(true).setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
                 .setTimeoutAfter(expiry-System.currentTimeMillis()).build()
             nm.notify(ID,n)
+            NativeUpdateReports.record(c,base,target.toInt(),"notified")
             p.edit().putInt("base",base).putLong("target",target).putLong("expiry",expiry)
                 .putString("hash",m.getString("targetSha256")).putInt("reposts",if(same)reposts+1 else 0).putLong("next",0L).apply()
         }catch(_:Exception){}

@@ -85,7 +85,7 @@ internal object NativeDeltaFeed {
                     }
                     offer(0)
                 }
-            }catch(_:Exception){}finally{checking.set(false)}
+            }catch(_:Exception){a.runOnUiThread{NativeUpdateReports.maybeAsk(a)}}finally{checking.set(false)}
         }
     }
 }

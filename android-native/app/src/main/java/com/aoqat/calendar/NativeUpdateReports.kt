@@ -22,6 +22,7 @@ internal object NativeUpdateReports {
     private val worker=Executors.newSingleThreadExecutor()
     private val flushing=AtomicBoolean(false)
     private var lastAttempt=0L
+    private const val CONSENT="بموافقتك فقط: نرسل نوع الجهاز وإصدار أندرويد ورقم البناء وحالات التحديث ورمز الخطأ بمعرّف تثبيت عشوائي، دون اسم أو موقع أو محفوظات القرآن. يتم التسجيل تلقائياً دون إرسال رمز للمالك. المشاركة اختيارية ويمكن إيقافها أو طلب حذف التقارير. تعمل الصلاة والتحديثات بدونها."
     private fun store(c:Context)=AtomicFile(File(c.noBackupFilesDir,"native-update-reports-v1.json"))
     private fun hash(s:String)=MessageDigest.getInstance("SHA-256").digest(s.toByteArray(Charsets.UTF_8)).joinToString(""){"%02x".format(it.toInt() and 255)}
     private fun secret()=ByteArray(32).also{SecureRandom().nextBytes(it)}.joinToString(""){"%02x".format(it.toInt() and 255)}
@@ -34,21 +35,37 @@ internal object NativeUpdateReports {
     @Synchronized fun enabled(c:Context)=NativeDeltaFeed.allowed(c)&&read(c)!=null
     @Synchronized private fun enable(c:Context):JSONObject{
         require(NativeDeltaFeed.allowed(c))
-        return read(c)?:JSONObject().put("id",UUID.randomUUID().toString()).put("secret",secret()).put("seq",0).put("queue",JSONArray()).also{write(c,it)}
+        return (read(c)?:JSONObject().put("id",UUID.randomUUID().toString()).put("secret",secret()).put("seq",0).put("queue",JSONArray()))
+            .put("autoEnroll",true).also{write(c,it)}
     }
     @Synchronized private fun disable(c:Context){store(c).delete()}
     fun settings(a:Activity){
         if(!NativeDeltaFeed.allowed(a))return
         val active=enabled(a)
         val d=AlertDialog.Builder(a).setTitle("تقارير التحديثات الاختيارية")
-            .setMessage("بموافقتك فقط: نرسل نوع الجهاز وإصدار أندرويد وأرقام البناء وحالة التحديث ورمز الخطأ، بمعرّف تثبيت عشوائي. لا نرسل الاسم أو الموقع أو محفوظات القرآن. يتطلب الإرسال اعتماد رمز الربط من المالك. يمكن طلب حذف التقارير السابقة من الخادم عند إيقاف المشاركة، أو إيقافها محلياً فقط. تعمل الصلاة بدون المشاركة.\n\nالحالة: "+if(active)"مفعّلة" else "متوقفة")
+            .setMessage(CONSENT+"\n\nالحالة: "+if(active)"مفعّلة" else "متوقفة")
             .setNegativeButton("إغلاق",null)
         if(active)d.setNeutralButton("إيقاف المشاركة"){_,_->withdrawDialog(a)}.setPositiveButton("إدارة التقارير"){_,_->management(a)}
-        else d.setPositiveButton("أوافق وأفعّل"){_,_->try{enable(a);pairCode(a)}catch(_:Exception){}}
+        else d.setPositiveButton("أوافق وأفعّل"){_,_->try{enable(a);flush(a,true)}catch(_:Exception){}}
         d.show()
     }
+    fun maybeAsk(a:Activity){
+        if(!NativeDeltaFeed.allowed(a)||a.isFinishing||a.isDestroyed||!a.hasWindowFocus())return
+        val prefs=a.getSharedPreferences("native_report_consent_v2",Context.MODE_PRIVATE)
+        if(enabled(a)||prefs.getBoolean("asked",false))return
+        prefs.edit().putBoolean("asked",true).apply()
+        AlertDialog.Builder(a).setTitle("المشاركة في تحسين التطبيق").setMessage(CONSENT)
+            .setNegativeButton("ليس الآن",null).setPositiveButton("أوافق"){_,_->try{enable(a);flush(a,true)}catch(_:Exception){}}.show()
+    }
     private fun management(a:Activity){
-        AlertDialog.Builder(a).setTitle("إدارة التقارير").setItems(arrayOf("عرض رمز الربط","إرسال بلاغ فني","إعادة محاولة إرسال التقارير")){_,i->when(i){0->pairCode(a);1->feedback(a);2->flush(a,true)}}.setNegativeButton("إغلاق",null).show()
+        val automatic=synchronized(this){read(a)?.optBoolean("autoEnroll")==true}
+        val options=if(automatic)arrayOf("حالة التسجيل","إرسال بلاغ فني","إعادة محاولة إرسال التقارير") else arrayOf("تفعيل الربط التلقائي","إرسال بلاغ فني","إعادة محاولة إرسال التقارير")
+        AlertDialog.Builder(a).setTitle("إدارة التقارير").setItems(options){_,i->when(i){
+            0->if(automatic){
+                val registered=synchronized(this){read(a)?.optBoolean("registered")==true}
+                AlertDialog.Builder(a).setMessage(if(registered)"تم التسجيل التلقائي سابقاً." else "التسجيل قيد الانتظار؛ أعد المحاولة عند الاتصال.").setPositiveButton("إغلاق",null).show()
+            }else AlertDialog.Builder(a).setMessage(CONSENT).setNegativeButton("إلغاء",null).setPositiveButton("أوافق"){_,_->try{enable(a);flush(a,true)}catch(_:Exception){}}.show()
+            1->feedback(a);2->flush(a,true)}}.setNegativeButton("إغلاق",null).show()
     }
     private fun feedback(a:Activity){
         if(!enabled(a))return
@@ -63,8 +80,8 @@ internal object NativeUpdateReports {
                 val payload=JSONObject().put("p_id",o.getString("id")).put("p_secret",o.getString("secret")).put("p_feedback",id).put("p_channel","production").put("p_build",current(a)).put("p_category","other").put("p_message",message)
                 field.isEnabled=false;b.isEnabled=false
                 worker.execute{
-                    val ok=try{enabled(a)&&send(payload,"aoqat_update_feedback_submit")}catch(_:Exception){false}
-                    a.runOnUiThread{if(!a.isFinishing&&!a.isDestroyed&&dialog.isShowing){if(ok){dialog.dismiss();android.widget.Toast.makeText(a,"تم استلام البلاغ",android.widget.Toast.LENGTH_SHORT).show()}else{b.isEnabled=true;field.error="تعذر تأكيد الاستلام. أعد المحاولة بنفس النص بعد التأكد من الاتصال والربط."}}}
+                    val ok=try{enabled(a)&&ensureRegistration(a.applicationContext)&&send(payload,"aoqat_update_feedback_submit")}catch(_:Exception){false}
+                    a.runOnUiThread{if(!a.isFinishing&&!a.isDestroyed&&dialog.isShowing){if(ok){dialog.dismiss();android.widget.Toast.makeText(a,"تم استلام البلاغ",android.widget.Toast.LENGTH_SHORT).show()}else{b.isEnabled=true;field.error="تعذر تأكيد الاستلام. أعد المحاولة بنفس النص بعد التأكد من الاتصال."}}}
                 }
             }
         };dialog.show()
@@ -89,11 +106,12 @@ internal object NativeUpdateReports {
     }
     private fun append(c:Context,o:JSONObject,base:Int,target:Int,state:String,error:String=""){
         if(base<160||target<=base||target>999999)return
-        val seen=o.optJSONArray("seenTargets")?:JSONArray()
-        if(state=="detected"){
+        if(state=="detected"||state=="notified"){
+            val key=if(state=="detected")"seenTargets" else "seenNotified"
+            val seen=o.optJSONArray(key)?:JSONArray()
             if((0 until seen.length()).any{seen.optInt(it)==target})return
             if(seen.length()>=64)seen.remove(0)
-            seen.put(target);o.put("seenTargets",seen)
+            seen.put(target);o.put(key,seen)
         }
         val seq=o.optLong("seq")+1
         val q=o.getJSONArray("queue")
@@ -154,6 +172,7 @@ internal object NativeUpdateReports {
         val ctx=c.applicationContext
         worker.execute{
             try{
+                if(!ensureRegistration(ctx))return@execute
                 repeat(128){
                     val o=synchronized(this){read(ctx)}?:return@execute
                     val event=o.getJSONArray("queue").optJSONObject(0)?:return@execute
@@ -169,8 +188,24 @@ internal object NativeUpdateReports {
             }catch(_:Exception){}finally{flushing.set(false)}
         }
     }
+    private fun ensureRegistration(c:Context):Boolean{
+        val o=synchronized(this){read(c)}?:return false
+        if(!o.optBoolean("autoEnroll"))return true // preserve existing owner-paired consent
+        val now=System.currentTimeMillis();val build=current(c)
+        if(o.optBoolean("registered")&&o.optInt("registeredBuild")==build&&now-o.optLong("registeredAt") in 0L..(6L*60*60*1000))return true
+        val payload=JSONObject().put("p_id",o.getString("id")).put("p_secret",o.getString("secret"))
+            .put("p_build",build).put("p_model",("${Build.MANUFACTURER} ${Build.MODEL}").take(100))
+            .put("p_sdk",Build.VERSION.SDK_INT).put("p_create",!o.optBoolean("registered"))
+        if(!send(payload,"aoqat_update_enroll"))return false
+        synchronized(this){
+            val latest=read(c)?:return false
+            if(latest.getString("id")!=o.getString("id"))return false
+            latest.put("registered",true).put("registeredBuild",build).put("registeredAt",now);write(c,latest)
+        }
+        return true
+    }
     private fun send(o:JSONObject,route:String="aoqat_update_submit"):Boolean{
-        require(route in setOf("aoqat_update_submit","aoqat_update_feedback_submit","aoqat_update_withdraw"))
+        require(route in setOf("aoqat_update_submit","aoqat_update_feedback_submit","aoqat_update_withdraw","aoqat_update_enroll"))
         val c=URL(endpoint+route).openConnection() as HttpsURLConnection
         try{
             c.instanceFollowRedirects=false;c.connectTimeout=8000;c.readTimeout=8000;c.requestMethod="POST";c.doOutput=true
