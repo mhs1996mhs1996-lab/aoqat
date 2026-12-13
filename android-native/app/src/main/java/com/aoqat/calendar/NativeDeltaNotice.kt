@@ -65,7 +65,7 @@ internal object NativeDeltaNotice {
             val later=PendingIntent.getBroadcast(c,ID+2,Intent(c,NativeDeltaNoticeLaterReceiver::class.java).setAction(LATER)
                 .putExtra("base",base).putExtra("target",target).putExtra("expiry",expiry),flags)
             val size=String.format(java.util.Locale.US,"%.2f",m.getLong("patchSize")/1000000.0)
-            val summary="B$base → B$target  •  $size MB"
+            val summary="$size MB"
             val compact=RemoteViews(c.packageName,R.layout.native_delta_notice_compact).apply{
                 setTextViewText(R.id.delta_notice_summary,summary)
                 setOnClickPendingIntent(R.id.delta_notice_body,details)
