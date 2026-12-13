@@ -432,15 +432,19 @@ class MainActivity : Activity() {
         if(::webView.isInitialized)webView.evaluateJavascript("window.aoqatRefreshNativeReminders?.()",null)
     }
 
+    private val reportConsentHandler=android.os.Handler(android.os.Looper.getMainLooper())
+    private val reportConsentCheck=Runnable{
+        if(!isFinishing&&!isDestroyed&&hasWindowFocus())NativeUpdateReports.maybeAsk(this)
+    }
+    private fun scheduleReportConsent(){
+        reportConsentHandler.removeCallbacks(reportConsentCheck)
+        reportConsentHandler.postDelayed(reportConsentCheck,2800L)
+    }
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus && ::webView.isInitialized) {
-            // A separate optional consent dialog, after the startup permission guide.
-            webView.postDelayed({
-                if (!isFinishing && !isDestroyed && hasWindowFocus())
-                    NativeUpdateReports.maybeAsk(this)
-            }, 3500L)
-        }
+        if(hasFocus)scheduleReportConsent()
+        else reportConsentHandler.removeCallbacks(reportConsentCheck)
     }
 
     override fun onResume() {
@@ -448,6 +452,7 @@ class MainActivity : Activity() {
         // Recheck at each foreground entry, subject to the five-minute throttle.
         if (::webUpdates.isInitialized) webUpdates.check()
         NativeDeltaFeed.check(this)
+        scheduleReportConsent()
         if (BuildConfig.OWNER_PILOT_ENABLED) {
             ownerPilotOtaHandler.removeCallbacks(ownerPilotOtaPoll)
             ownerPilotOtaHandler.postDelayed(ownerPilotOtaPoll, WebUpdates.MIN_CHECK_INTERVAL_MS)
@@ -1352,11 +1357,13 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        reportConsentHandler.removeCallbacks(reportConsentCheck)
         if (BuildConfig.OWNER_PILOT_ENABLED) ownerPilotOtaHandler.removeCallbacks(ownerPilotOtaPoll)
         super.onPause()
     }
 
     override fun onDestroy() {
+        reportConsentHandler.removeCallbacks(reportConsentCheck)
         if (BuildConfig.OWNER_PILOT_ENABLED) ownerPilotOtaHandler.removeCallbacks(ownerPilotOtaPoll)
         pendingBackupBytes=null
         pendingBackupRequestId=null

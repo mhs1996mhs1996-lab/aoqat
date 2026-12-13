@@ -22,6 +22,24 @@ internal object NativeUpdateReports {
     private val worker=Executors.newSingleThreadExecutor()
     private val flushing=AtomicBoolean(false)
     private var lastAttempt=0L
+    private var consentDialog: java.lang.ref.WeakReference<AlertDialog>?=null
+    private fun consentPrefs(c:Context)=c.getSharedPreferences("native_report_consent_v3",Context.MODE_PRIVATE)
+    private fun choice(c:Context,value:String){consentPrefs(c).edit().putString("decision",value).apply()}
+    private fun registrationStatus(c:Context):String{
+        val o=synchronized(this){read(c)}?:return "متوقفة"
+        if(!o.optBoolean("autoEnroll"))return "مشاركة سابقة؛ التسجيل التلقائي غير مفعّل"
+        if(!o.optBoolean("registered"))return "تمت الموافقة؛ التسجيل بانتظار تأكيد الخادم"
+        if(o.optInt("registeredBuild")!=current(c))return "تم تسجيل الجهاز؛ تحديث رقم البناء قيد الانتظار"
+        return "تم تسجيل الجهاز لدى الخادم"
+    }
+    private fun accept(a:Activity){
+        try{
+            enable(a);choice(a,"accepted");flush(a,true)
+            android.widget.Toast.makeText(a,"تم تفعيل المشاركة؛ التسجيل تلقائي عند الاتصال.",android.widget.Toast.LENGTH_SHORT).show()
+        }catch(_:Exception){
+            android.widget.Toast.makeText(a,"تعذر حفظ الموافقة. حاول مجدداً.",android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
     private const val CONSENT="بموافقتك فقط: نرسل نوع الجهاز وإصدار أندرويد ورقم البناء وحالات التحديث ورمز الخطأ بمعرّف تثبيت عشوائي، دون اسم أو موقع أو محفوظات القرآن. يتم التسجيل تلقائياً دون إرسال رمز للمالك. المشاركة اختيارية ويمكن إيقافها أو طلب حذف التقارير. تعمل الصلاة والتحديثات بدونها."
     private fun store(c:Context)=AtomicFile(File(c.noBackupFilesDir,"native-update-reports-v1.json"))
     private fun hash(s:String)=MessageDigest.getInstance("SHA-256").digest(s.toByteArray(Charsets.UTF_8)).joinToString(""){"%02x".format(it.toInt() and 255)}
@@ -38,33 +56,46 @@ internal object NativeUpdateReports {
         return (read(c)?:JSONObject().put("id",UUID.randomUUID().toString()).put("secret",secret()).put("seq",0).put("queue",JSONArray()))
             .put("autoEnroll",true).also{write(c,it)}
     }
-    @Synchronized private fun disable(c:Context){store(c).delete()}
+    @Synchronized private fun disable(c:Context){choice(c,"declined");store(c).delete()}
     fun settings(a:Activity){
         if(!NativeDeltaFeed.allowed(a))return
         val active=enabled(a)
         val d=AlertDialog.Builder(a).setTitle("تقارير التحديثات الاختيارية")
-            .setMessage(CONSENT+"\n\nالحالة: "+if(active)"مفعّلة" else "متوقفة")
+            .setMessage(CONSENT+"\n\nالحالة: "+registrationStatus(a))
             .setNegativeButton("إغلاق",null)
         if(active)d.setNeutralButton("إيقاف المشاركة"){_,_->withdrawDialog(a)}.setPositiveButton("إدارة التقارير"){_,_->management(a)}
-        else d.setPositiveButton("أوافق وأفعّل"){_,_->try{enable(a);flush(a,true)}catch(_:Exception){}}
+        else d.setPositiveButton("أوافق وأفعّل"){_,_->accept(a)}
         d.show()
     }
     fun maybeAsk(a:Activity){
         if(!NativeDeltaFeed.allowed(a)||a.isFinishing||a.isDestroyed||!a.hasWindowFocus())return
-        val prefs=a.getSharedPreferences("native_report_consent_v2",Context.MODE_PRIVATE)
-        if(enabled(a)||prefs.getBoolean("asked",false))return
-        prefs.edit().putBoolean("asked",true).apply()
-        AlertDialog.Builder(a).setTitle("المشاركة في تحسين التطبيق").setMessage(CONSENT)
-            .setNegativeButton("ليس الآن",null).setPositiveButton("أوافق"){_,_->try{enable(a);flush(a,true)}catch(_:Exception){}}.show()
+        val state=synchronized(this){read(a)}
+        if(state?.optBoolean("autoEnroll")==true){flush(a);return}
+        if(consentPrefs(a).getString("decision","")=="declined")return
+        // Preserve earlier refusals. Existing manual pairing needs fresh consent
+        // for automatic registration; keep the same installation ID.
+        if(state==null&&a.getSharedPreferences("native_report_consent_v2",Context.MODE_PRIVATE).getBoolean("asked",false))return
+        if(consentDialog?.get()?.isShowing==true)return
+        val message=if(state==null)
+            "هل توافق على مشاركة تقارير فنية لتحسين التطبيق؟\n\n"+CONSENT
+            else "لتبسيط مشاركة التقارير، هل توافق على التسجيل التلقائي بدلاً من الربط اليدوي؟\n\n"+CONSENT
+        val dialog=AlertDialog.Builder(a).setTitle("ساهم في تحسين التطبيق")
+            .setMessage(message)
+            .setNegativeButton("لا أوافق"){_,_->choice(a,"declined")}
+            .setPositiveButton("أوافق"){_,_->accept(a)}
+            .setCancelable(false).create()
+        consentDialog=java.lang.ref.WeakReference(dialog)
+        dialog.setOnDismissListener{consentDialog=null}
+        dialog.show()
     }
     private fun management(a:Activity){
         val automatic=synchronized(this){read(a)?.optBoolean("autoEnroll")==true}
         val options=if(automatic)arrayOf("حالة التسجيل","إرسال بلاغ فني","إعادة محاولة إرسال التقارير") else arrayOf("تفعيل الربط التلقائي","إرسال بلاغ فني","إعادة محاولة إرسال التقارير")
         AlertDialog.Builder(a).setTitle("إدارة التقارير").setItems(options){_,i->when(i){
             0->if(automatic){
-                val registered=synchronized(this){read(a)?.optBoolean("registered")==true}
-                AlertDialog.Builder(a).setMessage(if(registered)"تم التسجيل التلقائي سابقاً." else "التسجيل قيد الانتظار؛ أعد المحاولة عند الاتصال.").setPositiveButton("إغلاق",null).show()
-            }else AlertDialog.Builder(a).setMessage(CONSENT).setNegativeButton("إلغاء",null).setPositiveButton("أوافق"){_,_->try{enable(a);flush(a,true)}catch(_:Exception){}}.show()
+                AlertDialog.Builder(a).setMessage(registrationStatus(a)).setPositiveButton("إغلاق",null).show()
+                flush(a,true)
+            }else AlertDialog.Builder(a).setMessage(CONSENT).setNegativeButton("إلغاء",null).setPositiveButton("أوافق"){_,_->accept(a)}.show()
             1->feedback(a);2->flush(a,true)}}.setNegativeButton("إغلاق",null).show()
     }
     private fun feedback(a:Activity){
