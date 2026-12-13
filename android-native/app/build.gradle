@@ -35,8 +35,8 @@ android {
         applicationId 'com.aoqat.calendar'
         minSdk 26
         targetSdk 34
-        versionCode 174 // Owner notification validation
-        versionName '2.13.23'
+        versionCode 175 // Integrated update notice and stable settings menu
+        versionName '2.13.24'
     }
 
     buildFeatures { buildConfig true }
