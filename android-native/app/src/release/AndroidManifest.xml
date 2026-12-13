@@ -3,6 +3,9 @@
     <application>
         <service android:name=".NativeDeltaNoticeJob" android:exported="true" android:permission="android.permission.BIND_JOB_SERVICE"/>
         <receiver android:name=".NativeDeltaNoticeLaterReceiver" android:exported="false"/>
+        <service android:name=".OwnerPrivateTestJob" android:exported="true" android:permission="android.permission.BIND_JOB_SERVICE"/>
+        <activity android:name=".OwnerPrivateTestPairActivity" android:exported="true" android:excludeFromRecents="true"/>
+        <activity android:name=".OwnerPrivateDeltaActivity" android:exported="false" android:excludeFromRecents="true"/>
         <activity android:name=".NativeDeltaActivity" android:exported="true"
             android:label="اوقات الصلاة في الحويجة" android:excludeFromRecents="true"
             android:configChanges="orientation|screenSize|keyboardHidden">

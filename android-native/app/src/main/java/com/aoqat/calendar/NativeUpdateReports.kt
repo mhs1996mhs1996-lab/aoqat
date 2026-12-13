@@ -18,7 +18,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 /** Opt-in native update reports. Never affects prayer functionality or update authorization. */
 internal object NativeUpdateReports {
     private const val endpoint="https://ytdvhiijxxaqofduorwm.supabase.co/rest/v1/rpc/"
-    private const val apiKey="sb_publishable_dQRoxdwRJDDgWLze1U4ZqA_aaVlKC-1"
+    internal const val apiKey="sb_publishable_dQRoxdwRJDDgWLze1U4ZqA_aaVlKC-1"
     private val worker=Executors.newSingleThreadExecutor()
     private val flushing=AtomicBoolean(false)
     private var lastAttempt=0L

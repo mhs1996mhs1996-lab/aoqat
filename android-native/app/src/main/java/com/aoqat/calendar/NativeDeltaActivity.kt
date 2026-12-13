@@ -18,7 +18,9 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Hidden file handler; no launcher, menu entry, dynamic loading or silent install. */
-class NativeDeltaActivity:Activity(){
+open class NativeDeltaActivity:Activity(){
+    private val privateTest get()=this is OwnerPrivateDeltaActivity
+    private var privateTicket:OwnerPrivateTest.Ticket?=null
     private lateinit var result:TextView
     private lateinit var install:Button
     private lateinit var progress:ProgressBar
@@ -69,7 +71,7 @@ class NativeDeltaActivity:Activity(){
         if(saved!=null){showError("أعد فتح التحديث من التطبيق أو مدير الملفات.");return}
         online=intent.action==NativeDeltaFeed.ACTION
         inputUri=try{incoming(intent)}catch(_:Exception){null}
-        if(!online&&inputUri==null){showError("افتح ملف تحديث .aqd أو شاركه مع أوقات الصلاة.");return}
+        if(!online&&!privateTest&&inputUri==null){showError("افتح ملف تحديث .aqd أو شاركه مع أوقات الصلاة.");return}
         if(online&&!NativeDeltaFeed.allowed(this)){finish();return}
         startWork()
     }
@@ -110,7 +112,13 @@ class NativeDeltaActivity:Activity(){
                 val cutoff=System.currentTimeMillis()-86400000L
                 dir.listFiles()?.filter{it.name.startsWith("work-")&&it.lastModified()<cutoff}?.forEach{it.deleteRecursively()}
                 File(dir,"install").listFiles()?.filter{it.name.startsWith("verified-")&&it.lastModified()<cutoff}?.forEach{it.delete()}
-                val msg=if(online){
+                val msg=if(privateTest){
+                    val t=OwnerPrivateTest.ticket(this,intent.getStringExtra("owner_test_ticket")?:error("Missing ticket"))?:error("Private test unavailable")
+                    privateTicket=t;reportTarget=t.manifest.getInt("targetBuild")
+                    val message=prepare(t.manifest){file->OwnerPrivateTest.download(this,t,file)}
+                    expiresAt=minOf(expiresAt,t.expiry)
+                    message
+                }else if(online){
                     phase("U01","فحص بيانات التحديث",2)
                     val m=NativeDeltaFeed.manifest(build)
                     NativeRolloutPolicy.requireAllowed(this,m);rolloutManifest=m
@@ -236,6 +244,21 @@ class NativeDeltaActivity:Activity(){
             result.text="للمرة الأولى فقط، اسمح بتثبيت تحديثات أوقات الصلاة من هذا المصدر."
             try{startActivityForResult(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+packageName)),1571)}
             catch(_:Exception){result.text="اسمح بالتثبيت من إعدادات الهاتف ثم اضغط متابعة."}
+            return
+        }
+        if(privateTest){
+            val t=privateTicket?:return
+            policyChecking=true;install.isEnabled=false;result.text="جارٍ إعادة فحص الاختبار الخاص…"
+            worker.execute{
+                val permitted=try{OwnerPrivateTest.ticket(this,t.id)?.let{it.hash==t.hash&&it.expiry>System.currentTimeMillis()}==true}catch(_:Exception){false}
+                runOnUiThread{
+                    policyChecking=false
+                    if(isFinishing||isDestroyed)return@runOnUiThread
+                    install.isEnabled=true
+                    if(!permitted){result.text="انتهى الاختبار الخاص أو أُلغي أو تعذر الاتصال.";return@runOnUiThread}
+                    if(resumed&&ready==apk&&System.currentTimeMillis()<expiresAt)launchInstaller(apk)
+                }
+            }
             return
         }
         if(online&&build>=166){

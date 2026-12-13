@@ -452,6 +452,7 @@ class MainActivity : Activity() {
         // Recheck at each foreground entry, subject to the five-minute throttle.
         if (::webUpdates.isInitialized) webUpdates.check()
         NativeDeltaFeed.check(this)
+        OwnerPrivateTest.schedule(this)
         scheduleReportConsent()
         if (BuildConfig.OWNER_PILOT_ENABLED) {
             ownerPilotOtaHandler.removeCallbacks(ownerPilotOtaPoll)

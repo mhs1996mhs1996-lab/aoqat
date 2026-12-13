@@ -22,6 +22,19 @@ jobs:
         with: {distribution: temurin, java-version: '17'}
       - uses: gradle/actions/setup-gradle@v4
         with: {gradle-version: '8.9'}
+      - name: Verify isolated private test contracts
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("android-native/app/src/main")
+          k=(p/"java/com/aoqat/calendar/OwnerPrivateTest.kt").read_text()
+          a=(p/"java/com/aoqat/calendar/NativeDeltaActivity.kt").read_text()
+          x=Path("android-native/app/src/release/AndroidManifest.xml").read_text()
+          for s in ["NativeDeltaManifest.verify","NativeDeltaCodec.hash","callingPackage","noBackupFilesDir","aoqat_owner_test_chunk"]:
+              assert s in k,s
+          assert 'android:name=".OwnerPrivateDeltaActivity" android:exported="false"' in x
+          assert "if(online&&build>=166)" in a and "NativeRolloutPolicy.requireAllowed" in a
+          PY
       - name: Compile and native tests
         run: gradle -p android-native --no-daemon :app:testDebugUnitTest :app:assembleRelease
       - name: Verify packaged consent control
