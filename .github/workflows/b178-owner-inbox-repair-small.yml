@@ -1,0 +1,34 @@
+name: B178 existing-artifact small repair — no new APK build
+on:
+  push:
+    branches: [tools/b178-owner-inbox-repair-small-20261213]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  repair:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: aoqat-main-b178-unsigned
+          run-id: 49135181564
+          github-token: ${{ github.token }}
+          path: old
+      - uses: actions/download-artifact@v4
+        with:
+          name: aoqat-main-b178-unsigned
+          run-id: 49139559523
+          github-token: ${{ github.token }}
+          path: new
+      - name: Reconstruct exact final B178 from old B178
+        run: |
+          python3 tools/unsigned-b178-owner-inbox-repair.py
+          (cd old && sha256sum -c aoqat-main-b178-unsigned.apk.sha256)
+          (cd new && sha256sum -c aoqat-main-b178-unsigned.apk.sha256)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aoqat-b178-owner-inbox-repair-manual
+          path: output/
+          if-no-files-found: error
