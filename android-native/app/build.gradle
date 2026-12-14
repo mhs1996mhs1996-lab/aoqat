@@ -35,8 +35,8 @@ android {
         applicationId 'com.aoqat.calendar'
         minSdk 26
         targetSdk 34
-        versionCode 179 // Canonical owner private inbox upgrade
-        versionName '2.13.28'
+        versionCode 180 // Selective test group with explicit consent
+        versionName '2.13.29'
     }
 
     buildFeatures { buildConfig true }

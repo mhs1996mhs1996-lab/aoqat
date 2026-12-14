@@ -56,7 +56,48 @@ internal object NativeUpdateReports {
         return (read(c)?:JSONObject().put("id",UUID.randomUUID().toString()).put("secret",secret()).put("seq",0).put("queue",JSONArray()))
             .put("autoEnroll",true).also{write(c,it)}
     }
-    @Synchronized private fun disable(c:Context){choice(c,"declined");store(c).delete()}
+    @Synchronized private fun disable(c:Context){
+        val old=read(c)
+        choice(c,"declined");store(c).delete()
+        OwnerPrivateTest.clearGroupNotice(c)
+        if(old?.optBoolean("testGroup")==true){
+            val body=JSONObject().put("p_id",old.getString("id")).put("p_secret",old.getString("secret")).put("p_allow",false)
+            worker.execute{try{send(body,"aoqat_group_consent_set")}catch(_:Exception){}}
+        }
+    }
+    @Synchronized internal fun groupIdentity(c:Context):JSONObject?{
+        if(!NativeDeltaFeed.allowed(c))return null
+        val o=read(c)?:return null
+        if(!o.optBoolean("testGroup")||!o.optBoolean("registered")||o.optInt("registeredBuild")!=current(c))return null
+        return JSONObject().put("p_id",o.getString("id")).put("p_secret",o.getString("secret"))
+    }
+    private fun testGroupSettings(a:Activity){
+        if(!enabled(a))return
+        val active=synchronized(this){read(a)?.optBoolean("testGroup")==true}
+        AlertDialog.Builder(a).setTitle("المشاركة في اختبار التحديثات")
+            .setMessage(if(active)"مفعلة. قد يختارك مالك التطبيق لاستلام تحديث موقّع مبكراً. يمكنك الإيقاف في أي وقت." else "اختياري: تسمح للمالك باختيار هذا الجهاز لاختبار تحديثات موقعة قبل التعميم. لا يثبت أي تحديث دون تأكيد Android. رفض الاختبار لا يمنع التحديثات العامة أو الصلاة.")
+            .setNegativeButton("إغلاق",null)
+            .setPositiveButton(if(active)"إيقاف الاختبار" else "أوافق على الاختبار"){_,_->
+                val old=synchronized(this){read(a)}?:return@setPositiveButton
+                if(active){
+                    synchronized(this){val current=read(a);if(current?.optString("id")==old.optString("id")){current.put("testGroup",false);write(a,current)}}
+                    OwnerPrivateTest.clearGroupNotice(a)
+                }
+                worker.execute{
+                    val ok=try{
+                        if(!active&&!ensureRegistration(a))false else send(JSONObject().put("p_id",old.getString("id")).put("p_secret",old.getString("secret")).put("p_allow",!active),"aoqat_group_consent_set")
+                    }catch(_:Exception){false}
+                    if(ok&&!active)synchronized(this){
+                        val current=read(a)
+                        if(current?.optString("id")==old.optString("id")){current.put("testGroup",true);write(a,current)}
+                    }
+                    if(ok&&!active)OwnerPrivateTest.schedule(a)
+                    a.runOnUiThread{if(!a.isFinishing&&!a.isDestroyed)AlertDialog.Builder(a)
+                        .setMessage(if(ok){if(active)"تم إيقاف الاختبار وإلغاء اختيار الجهاز." else "تم تسجيل الموافقة؛ يستطيع المالك اختيار هذا الجهاز."}else if(active)"أوقف الاستقبال محلياً؛ تعذر تأكيد الإلغاء من الخادم." else "تعذر تسجيل الموافقة؛ تحقق من الاتصال وأعد المحاولة.")
+                        .setPositiveButton("إغلاق",null).show()}
+                }
+            }.show()
+    }
     fun settings(a:Activity){
         if(!NativeDeltaFeed.allowed(a))return
         val active=enabled(a)
@@ -90,13 +131,13 @@ internal object NativeUpdateReports {
     }
     private fun management(a:Activity){
         val automatic=synchronized(this){read(a)?.optBoolean("autoEnroll")==true}
-        val options=if(automatic)arrayOf("حالة التسجيل","إرسال بلاغ فني","إعادة محاولة إرسال التقارير") else arrayOf("تفعيل الربط التلقائي","إرسال بلاغ فني","إعادة محاولة إرسال التقارير")
+        val options=if(automatic)arrayOf("حالة التسجيل","إرسال بلاغ فني","إعادة محاولة إرسال التقارير","المشاركة في اختبار التحديثات") else arrayOf("تفعيل الربط التلقائي","إرسال بلاغ فني","إعادة محاولة إرسال التقارير")
         AlertDialog.Builder(a).setTitle("إدارة التقارير").setItems(options){_,i->when(i){
             0->if(automatic){
                 AlertDialog.Builder(a).setMessage(registrationStatus(a)).setPositiveButton("إغلاق",null).show()
                 flush(a,true)
             }else AlertDialog.Builder(a).setMessage(CONSENT).setNegativeButton("إلغاء",null).setPositiveButton("أوافق"){_,_->accept(a)}.show()
-            1->feedback(a);2->flush(a,true)}}.setNegativeButton("إغلاق",null).show()
+            1->feedback(a);2->flush(a,true);3->testGroupSettings(a)}}.setNegativeButton("إغلاق",null).show()
     }
     private fun feedback(a:Activity){
         if(!enabled(a))return
@@ -236,7 +277,7 @@ internal object NativeUpdateReports {
         return true
     }
     private fun send(o:JSONObject,route:String="aoqat_update_submit"):Boolean{
-        require(route in setOf("aoqat_update_submit","aoqat_update_feedback_submit","aoqat_update_withdraw","aoqat_update_enroll"))
+        require(route in setOf("aoqat_update_submit","aoqat_update_feedback_submit","aoqat_update_withdraw","aoqat_update_enroll","aoqat_group_consent_set"))
         val c=URL(endpoint+route).openConnection() as HttpsURLConnection
         try{
             c.instanceFollowRedirects=false;c.connectTimeout=8000;c.readTimeout=8000;c.requestMethod="POST";c.doOutput=true

@@ -21,6 +21,7 @@ internal object OwnerPrivateTest {
     private const val ROOT="https://ytdvhiijxxaqofduorwm.supabase.co/rest/v1/rpc/"
     private const val JOB=60539
     private const val NOTICE=60540
+    private const val GROUP_NOTICE=60541
     private const val CHANNEL="owner_private_test_v1"
     private const val MAX=8388608
     private const val CHUNK=524288
@@ -56,7 +57,7 @@ internal object OwnerPrivateTest {
         c.getSystemService(NotificationManager::class.java).cancel(NOTICE)
     }
     fun schedule(c:Context){
-        if(secret(c)==null)return
+        if(!paired(c))return
         try{
             val s=c.getSystemService(JobScheduler::class.java)
             if(s.getPendingJob(JOB)==null)s.schedule(JobInfo.Builder(JOB,ComponentName(c,OwnerPrivateTestJob::class.java))
@@ -64,7 +65,7 @@ internal object OwnerPrivateTest {
         }catch(_:Exception){}
     }
     private fun rpc(route:String,body:JSONObject,limit:Long):Any?{
-        require(route in listOf("aoqat_owner_test_peek","aoqat_owner_test_chunk"))
+        require(route in listOf("aoqat_owner_test_peek","aoqat_owner_test_chunk","aoqat_group_peek","aoqat_group_chunk","aoqat_group_notified"))
         val c=URL(ROOT+route).openConnection() as HttpsURLConnection
         try{
             c.instanceFollowRedirects=false;c.connectTimeout=10000;c.readTimeout=15000;c.requestMethod="POST";c.doOutput=true
@@ -76,10 +77,11 @@ internal object OwnerPrivateTest {
             return JSONTokener(bytes.toString("UTF-8")).nextValue()
         }finally{c.disconnect()}
     }
-    data class Ticket(val id:String,val manifest:JSONObject,val size:Long,val hash:String,val expiry:Long)
-    fun ticket(c:Context,wanted:String?=null):Ticket?{
-        val key=secret(c)?:return null
-        val value=rpc("aoqat_owner_test_peek",JSONObject().put("p_secret",key),32768)
+    data class Ticket(val id:String,val manifest:JSONObject,val size:Long,val hash:String,val expiry:Long,val group:Boolean=false)
+    private fun credentials(c:Context,group:Boolean):JSONObject?=if(group)NativeUpdateReports.groupIdentity(c) else secret(c)?.let{JSONObject().put("p_secret",it)}
+    private fun ticketFor(c:Context,group:Boolean,wanted:String?=null):Ticket?{
+        val key=credentials(c,group)?:return null
+        val value=rpc(if(group)"aoqat_group_peek" else "aoqat_owner_test_peek",key,32768)
         if(value==null||value==JSONObject.NULL)return null
         val j=value as? JSONObject?:throw IOException("Metadata")
         val id=j.getString("ticket");if(!validId(id)||(wanted!=null&&id!=wanted))return null
@@ -88,21 +90,25 @@ internal object OwnerPrivateTest {
         val m=j.getJSONObject("manifest")
         NativeDeltaManifest.verify(m,build(c),now)
         val size=j.getLong("size");val hash=j.getString("sha256")
-        require(size in 13L..MAX.toLong()&&hash.matches(Regex("[0-9a-f]{64}")))
-        require(expiry<=m.getLong("expiresAt"))
+        require(size in 13L..MAX.toLong()&&hash.matches(Regex("[0-9a-f]{64}"))&&expiry<=m.getLong("expiresAt"))
         val current=File(c.applicationInfo.sourceDir)
         require(c.applicationInfo.splitSourceDirs.isNullOrEmpty()&&current.length()==m.getLong("baseSize"))
         require(NativeDeltaCodec.hash(current)==m.getString("baseSha256"))
-        return Ticket(id,m,size,hash,expiry)
+        return Ticket(id,m,size,hash,expiry,group)
+    }
+    fun ticket(c:Context,wanted:String?=null):Ticket?{
+        val group=try{ticketFor(c,true,wanted)}catch(_:Exception){null}
+        return group?:ticketFor(c,false,wanted)
     }
     fun download(c:Context,t:Ticket,dest:File){
-        val key=secret(c)?:error("Not paired")
+        val key=credentials(c,t.group)?:error("Not paired")
         try{
             dest.outputStream().use{out->
                 var offset=0
                 while(offset<t.size){
-                    require(System.currentTimeMillis()<t.expiry&&secret(c)==key)
-                    val v=rpc("aoqat_owner_test_chunk",JSONObject().put("p_secret",key).put("p_ticket",t.id).put("p_offset",offset),760000)
+                    require(System.currentTimeMillis()<t.expiry&&credentials(c,t.group)?.toString()==key.toString())
+                    val body=JSONObject(key.toString()).put("p_ticket",t.id).put("p_offset",offset)
+                    val v=rpc(if(t.group)"aoqat_group_chunk" else "aoqat_owner_test_chunk",body,760000)
                     val bytes=android.util.Base64.decode(v as? String?:error("Private chunk unavailable"),android.util.Base64.DEFAULT)
                     require(bytes.size.toLong()==minOf(CHUNK.toLong(),t.size-offset))
                     out.write(bytes);offset+=bytes.size
@@ -112,24 +118,39 @@ internal object OwnerPrivateTest {
         }catch(e:Exception){dest.delete();throw e}
     }
     fun check(c:Context,active:()->Boolean){
-        val key=secret(c)?:return
         if(!NotificationManagerCompat.from(c).areNotificationsEnabled())return
-        val t=try{ticket(c)}catch(_:Exception){return}
-        synchronized(this){
-            if(!active()||secret(c)!=key)return
-            val nm=c.getSystemService(NotificationManager::class.java)
-            if(t==null){nm.cancel(NOTICE);return}
-            if(prefs(c).getString("seen","")==t.id)return
-            nm.createNotificationChannel(NotificationChannel(CHANNEL,"اختبار المالك الخاص",NotificationManager.IMPORTANCE_DEFAULT))
-            if(nm.getNotificationChannel(CHANNEL).importance==NotificationManager.IMPORTANCE_NONE)return
-            val open=PendingIntent.getActivity(c,NOTICE,Intent(c,OwnerPrivateDeltaActivity::class.java).putExtra("owner_test_ticket",t.id),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-            nm.notify(NOTICE,NotificationCompat.Builder(c,CHANNEL).setSmallIcon(android.R.drawable.stat_sys_download_done)
-                .setContentTitle("تحديث اختبار المالك الخاص").setContentText("B"+t.manifest.getInt("targetBuild")+" · لهذا الهاتف فقط")
-                .setContentIntent(open).setAutoCancel(true).setVisibility(NotificationCompat.VISIBILITY_PRIVATE).build())
-            prefs(c).edit().putString("seen",t.id).apply()
+        for(group in listOf(false,true)){
+            val key=credentials(c,group)?:continue
+            val t=try{ticketFor(c,group)}catch(_:Exception){continue}
+            val notification=if(group)GROUP_NOTICE else NOTICE
+            val pref=if(group)"seen_group" else "seen"
+            var posted=false
+            synchronized(this){
+                if(!active()||credentials(c,group)?.toString()!=key.toString())return
+                val nm=c.getSystemService(NotificationManager::class.java)
+                if(t==null){nm.cancel(notification);return@synchronized}
+                if(prefs(c).getString(pref,"")==t.id)return@synchronized
+                nm.createNotificationChannel(NotificationChannel(CHANNEL,"اختبار التحديثات الخاص",NotificationManager.IMPORTANCE_DEFAULT))
+                if(nm.getNotificationChannel(CHANNEL).importance==NotificationManager.IMPORTANCE_NONE)return@synchronized
+                val open=PendingIntent.getActivity(c,notification,Intent(c,OwnerPrivateDeltaActivity::class.java).putExtra("owner_test_ticket",t.id),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+                nm.notify(notification,NotificationCompat.Builder(c,CHANNEL).setSmallIcon(android.R.drawable.stat_sys_download_done)
+                    .setContentTitle(if(group)"تحديث مجموعة الاختبار" else "تحديث اختبار المالك الخاص")
+                    .setContentText("B"+t.manifest.getInt("targetBuild")+" · اختبار اختياري")
+                    .setContentIntent(open).setAutoCancel(true).setVisibility(NotificationCompat.VISIBILITY_PRIVATE).build())
+                prefs(c).edit().putString(pref,t.id).apply();posted=true
+            }
+            if(posted&&group&&t!=null){
+                try{rpc("aoqat_group_notified",JSONObject(key.toString()).put("p_ticket",t.id),4096)}catch(_:Exception){}
+                NativeUpdateReports.record(c,t.manifest.getInt("baseBuild"),t.manifest.getInt("targetBuild"),"notified")
+            }
         }
     }
-    fun paired(c:Context)=secret(c)!=null
+    fun clearGroupNotice(c:Context){
+        prefs(c).edit().remove("seen_group").apply()
+        c.getSystemService(NotificationManager::class.java).cancel(GROUP_NOTICE)
+    }
+    fun paired(c:Context)=secret(c)!=null||NativeUpdateReports.groupIdentity(c)!=null
+
 }
 class OwnerPrivateTestJob:JobService(){
     @Volatile private var generation=0
