@@ -1,0 +1,151 @@
+name: B182 owner test unsigned APK — no distribution
+on:
+  push:
+    branches: [test/main-b182-permanent-latest-20261215]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  qa:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - name: Source and native security regressions
+        run: |
+          python3 security/check-no-private-keys.py
+          python3 security/check-sacred-content.py
+          node tests/main-b155-quiet-controls.test.cjs
+          python3 tests/native-delta-generator-check.py
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17'}
+      - uses: gradle/actions/setup-gradle@v4
+        with: {gradle-version: '8.9'}
+      - name: Verify isolated private test contracts
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("android-native/app/src/main")
+          k=(p/"java/com/aoqat/calendar/OwnerPrivateTest.kt").read_text()
+          a=(p/"java/com/aoqat/calendar/NativeDeltaActivity.kt").read_text()
+          x=Path("android-native/app/src/release/AndroidManifest.xml").read_text()
+          for s in ["NativeDeltaManifest.verify","NativeDeltaCodec.hash","callingPackage","noBackupFilesDir","aoqat_owner_test_chunk"]:
+              assert s in k,s
+          assert 'android:name=".OwnerPrivateDeltaActivity" android:exported="false"' in x
+          assert "if(online&&build>=166)" in a and "NativeRolloutPolicy.requireAllowed" in a
+          PY
+      - name: Verify explicit group consent and isolated receipt
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("android-native/app/src/main/java/com/aoqat/calendar")
+          r=(p/"NativeUpdateReports.kt").read_text(); k=(p/"OwnerPrivateTest.kt").read_text()
+          for v in ["testGroupSettings","aoqat_group_consent_set","groupIdentity","أوافق على الاختبار"]:
+              assert v in r,v
+          for v in ["aoqat_group_peek","aoqat_group_chunk","aoqat_group_notified","NativeDeltaManifest.verify"]:
+              assert v in k,v
+          PY
+      - name: Compile and native tests
+        run: gradle -p android-native --no-daemon :app:testDebugUnitTest :app:assembleRelease
+      - name: Verify packaged consent control
+        run: |
+          python3 - <<'PY'
+          import zipfile
+          with zipfile.ZipFile('android-native/app/build/outputs/apk/release/app-release-unsigned.apk') as z:
+              for n in ['assets/www/js/web-menu-order.js','assets/www/js/apk-startup-bundle.js']:
+                  assert b'openUpdateReportSettings' in z.read(n),n
+                  assert '2.13.31 (بناء 182)' in z.read(n).decode(),n
+          PY
+          node tests/main-b163-calendar-help.test.cjs android-native/app/src/main/assets/www/js/settings-help-live.js
+          node tests/main-b164-bag-footer.test.cjs android-native/app/src/main/assets/www/js
+      - name: Verify B168 navigation in packaged components
+        run: |
+          node --check android-native/app/src/main/assets/www/js/web-menu-order.js
+          node --check android-native/app/src/main/assets/www/js/apk-startup-bundle.js
+          node --check android-native/app/src/main/assets/www/js/web-settings-search-calendar.js
+          node tests/main-b168-design-navigation.test.cjs android-native/app/src/main/assets/www/js
+          node tests/main-b169-surface-digits.test.cjs android-native/app/src/main/assets/www/js
+          node tests/main-b170-design-buttons.test.cjs android-native/app/src/main/assets/www/js
+          node tests/main-b171-lock-font-picker.test.cjs android-native/app/src/main/assets/www/js
+      - name: Verify B182 notice and single settings drawer
+        run: |
+          node tests/main-b175-menu.test.cjs android-native/app/src/main/assets/www/js
+          python3 - <<'PY'
+          from pathlib import Path
+          n=Path('android-native/app/src/main/java/com/aoqat/calendar/NativeDeltaNotice.kt').read_text()
+          for value in ['MAX_REPOSTS=3','PERIOD=30L*60*1000','setDeleteIntent(dismissed)','intervalMillis==PERIOD','activeNotifications.any','LATER_DELAY']:
+              assert value in n,value
+          assert 'setCustomContentView' not in n and 'setCustomBigContentView' not in n
+          PY
+      - name: Verify explicit consent and background reporting contracts
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          root=Path('android-native/app/src/main/java/com/aoqat/calendar')
+          r=(root/'NativeUpdateReports.kt').read_text()
+          for token in ['autoEnroll','aoqat_update_enroll','p_create','maybeAsk','ensureRegistration','seenNotified']:
+              assert token in r,token
+          assert 'if(!enabled(c))return' in r
+          assert '"notified"' in (root/'NativeDeltaNotice.kt').read_text()
+          assert '"detected"' in (root/'NativeDeltaNoticeJob.kt').read_text()
+          PY
+      - name: Verify offline reporting policy and consent entry point
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import zipfile
+          with zipfile.ZipFile('android-native/app/build/outputs/apk/release/app-release-unsigned.apk') as z:
+              for n in ['assets/www/js/web-menu-order.js','assets/www/js/apk-startup-bundle.js','assets/www/privacy.html']:
+                  s=z.read(n).decode()
+                  for v in ['دون حساب أو رمز ربط','رفض المشاركة لا يمنع الصلاة أو التحديث','13 كانون الأول 2026']:
+                      assert v in s,(n,v)
+          a=Path('android-native/app/src/main/java/com/aoqat/calendar/MainActivity.kt').read_text()
+          assert 'NativeUpdateReports.maybeAsk(this)' in a
+          assert 'scheduleReportConsent()' in a
+          r=Path('android-native/app/src/main/java/com/aoqat/calendar/NativeUpdateReports.kt').read_text()
+          for token in ['native_report_consent_v3','registrationStatus','choice(a,"declined")','accept(a)','state?.optBoolean("autoEnroll")==true']:
+              assert token in r,token
+          PY
+      - name: Prepare owner test unsigned APK and SHA256
+        run: |
+          mkdir -p output
+          cp android-native/app/build/outputs/apk/release/app-release-unsigned.apk output/aoqat-main-b182-unsigned.apk
+          cd output
+          sha256sum aoqat-main-b182-unsigned.apk > aoqat-main-b182-unsigned.apk.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aoqat-main-b182-unsigned
+          path: output/
+          if-no-files-found: error
+          compression-level: 0
+
+
+  small-download:
+    needs: qa
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    strategy:
+      matrix:
+        include:
+          - base: 181
+            run: 49237682477
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: aoqat-main-b${{ matrix.base }}-unsigned
+          run-id: ${{ matrix.run }}
+          github-token: ${{ github.token }}
+          path: old
+      - uses: actions/download-artifact@v4
+        with:
+          name: aoqat-main-b182-unsigned
+          path: new
+      - name: Verify byte-exact reconstruction
+        run: python3 tools/unsigned-b${{ matrix.base }}-b182-rebuild.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aoqat-b${{ matrix.base }}-b182-small-unsigned-rebuild
+          path: output/
+          if-no-files-found: error

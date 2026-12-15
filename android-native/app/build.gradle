@@ -35,8 +35,8 @@ android {
         applicationId 'com.aoqat.calendar'
         minSdk 26
         targetSdk 34
-        versionCode 181 // Selective delivery field-test build
-        versionName '2.13.30'
+        versionCode 182 // Permanent latest-release migration base
+        versionName '2.13.31'
     }
 
     buildFeatures { buildConfig true }

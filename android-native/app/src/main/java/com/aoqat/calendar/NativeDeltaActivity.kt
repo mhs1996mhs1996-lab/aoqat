@@ -90,7 +90,7 @@ open class NativeDeltaActivity:Activity(){
                 }else{
                     reportTarget=m.getInt("targetBuild")
                     val size=String.format(java.util.Locale.US,"%.2f",m.getLong("patchSize")/1000000.0)
-                    result.text="البناء الحالي: B$build\nالبناء الجديد: B$reportTarget\nحجم التحديث: $size MB\nتحديث تفاضلي مصغّر\nتم التحقق من بيانات التحديث"
+                    result.text="البناء الحالي: B$build\nالبناء الجديد: B$reportTarget\nحجم التحديث: $size MB\n${if(NativeLatestRelease.isFull(m))"تحديث تراكمي كامل" else "تحديث تفاضلي مصغّر"}\nتم التحقق من بيانات التحديث"
                     install.text="تحديث الآن";install.setTextColor(Color.rgb(53,92,166));install.visibility=View.VISIBLE
                     install.setOnClickListener{
                         detailsMode=false;close.text="إغلاق";install.text="متابعة التحديث"
@@ -120,11 +120,11 @@ open class NativeDeltaActivity:Activity(){
                     message
                 }else if(online){
                     phase("U01","فحص بيانات التحديث",2)
-                    val m=NativeDeltaFeed.manifest(build)
-                    NativeRolloutPolicy.requireAllowed(this,m);rolloutManifest=m
+                    val m=NativeDeltaFeed.compatible(this)
+                    rolloutManifest=m
                     reportTarget=m.getInt("targetBuild")
                     NativeUpdateReports.record(this,build,reportTarget,"downloading")
-                    prepare(m){file->
+                    if(NativeLatestRelease.isFull(m))prepareFull(m) else prepare(m){file->
                         var attempts=0
                         while(true){
                             try{file.outputStream().use{out->NativeDeltaFeed.download(build,m,out){n->paint(NativeDeltaProgress.percent(n,m.getLong("patchSize")+16400L,5,25))}};break}
@@ -216,6 +216,28 @@ open class NativeDeltaActivity:Activity(){
             return "✓ تم التحقق من الحزمة والتوقيع. البناء الجديد B"+m.getLong("targetBuild")+". جاهز للتثبيت."
         }finally{work.deleteRecursively()}
     }
+    private fun prepareFull(m:JSONObject):String{
+        require(allowed());ready=null;expiresAt=0
+        NativeLatestRelease.verifyOffer(m,build,System.currentTimeMillis())
+        val size=m.getLong("targetSize")
+        val installDir=File(dir,"install").apply{mkdirs()}
+        require(installDir.usableSpace>size+16L*1024*1024)
+        val apk=File.createTempFile("verified-",".apk",installDir)
+        var success=false
+        try{
+            phase("U02","تنزيل آخر إصدار معتمد",5)
+            apk.outputStream().use{out->NativeLatestRelease.download(this,m,out){n->paint(NativeDeltaProgress.percent(n,size,5,85))}}
+            reportSha=m.getString("targetSha256")
+            NativeUpdateReports.record(this,build,reportTarget,"downloaded")
+            phase("U08","مطابقة بصمة التطبيق الجديد",86)
+            require(apk.length()==size&&NativeDeltaCodec.hash(apk){n->paint(NativeDeltaProgress.percent(n,size,86,96))}==reportSha)
+            phase("U09","فحص شهادة توقيع APK",97)
+            verifyApk(apk,m.getLong("targetBuild"))
+            NativeUpdateReports.record(this,build,reportTarget,"verified")
+            expiresAt=m.getLong("expiresAt");ready=apk;success=true
+            return "✓ آخر إصدار معتمد B"+m.getLong("targetBuild")+" جاهز للتثبيت دون حذف بياناتك."
+        }finally{if(!success)apk.delete()}
+    }
     @Suppress("DEPRECATION")
     private fun verifyApk(file:File,target:Long){
         val flags=if(android.os.Build.VERSION.SDK_INT>=28)PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
@@ -265,7 +287,7 @@ open class NativeDeltaActivity:Activity(){
             val m=rolloutManifest?:return
             policyChecking=true;install.isEnabled=false;result.text="جارٍ إعادة فحص سياسة التوزيع…"
             worker.execute{
-                val permitted=try{NativeRolloutPolicy.requireAllowed(this,m);true}catch(_:Exception){false}
+                val permitted=try{if(NativeLatestRelease.isFull(m))NativeLatestRelease.recheck(this,m) else NativeRolloutPolicy.requireAllowed(this,m);true}catch(_:Exception){false}
                 runOnUiThread{
                     policyChecking=false
                     if(isFinishing||isDestroyed)return@runOnUiThread

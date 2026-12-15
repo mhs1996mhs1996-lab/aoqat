@@ -47,11 +47,15 @@ internal object NativeDeltaFeed {
     fun compatible(c:Context):JSONObject {
         require(allowed(c))
         val build=c.packageManager.getPackageInfo(c.packageName,0).versionCode
-        val m=manifest(build)
-        NativeRolloutPolicy.requireAllowed(c,m)
-        val apk=java.io.File(c.applicationInfo.sourceDir)
-        require(c.applicationInfo.splitSourceDirs.isNullOrEmpty() && apk.length()==m.getLong("baseSize") && NativeDeltaCodec.hash(apk)==m.getString("baseSha256"))
-        return m
+        val full=if(build>=NativeLatestRelease.FLOOR)try{NativeLatestRelease.offer(c,build)}catch(_:Exception){null}else null
+        val delta=try{
+            val m=manifest(build)
+            NativeRolloutPolicy.requireAllowed(c,m)
+            val apk=java.io.File(c.applicationInfo.sourceDir)
+            require(c.applicationInfo.splitSourceDirs.isNullOrEmpty() && apk.length()==m.getLong("baseSize") && NativeDeltaCodec.hash(apk)==m.getString("baseSha256"))
+            m
+        }catch(_:Exception){null}
+        return NativeLatestRelease.choose(delta,full)?:throw IOException("No compatible approved update")
     }
     fun check(a:Activity){
         if(!allowed(a))return
@@ -78,7 +82,7 @@ internal object NativeDeltaFeed {
                         val target=m.getLong("targetBuild")
                         val size=String.format(java.util.Locale.US,"%.2f",m.getLong("patchSize")/1000000.0)
                         AlertDialog.Builder(a).setTitle("يتوفر تحديث جديد")
-                            .setMessage("بناء B$target — تحديث تفاضلي بحجم $size ميگابايت تقريباً.")
+                            .setMessage("بناء B$target — "+(if(NativeLatestRelease.isFull(m))"تحديث تراكمي كامل" else "تحديث تفاضلي")+" بحجم $size ميگابايت تقريباً.")
                             .setNegativeButton("لاحقاً"){_,_->NativeUpdateReports.record(a,m.getInt("baseBuild"),m.getInt("targetBuild"),"deferred")}
                             .setPositiveButton("تحديث الآن"){_,_->a.startActivity(Intent(a,NativeDeltaActivity::class.java).setAction(ACTION))}
                             .show()

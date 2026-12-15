@@ -60,7 +60,7 @@ internal object NativeDeltaNotice {
         try{
             // Recheck signed metadata and installed build before displaying.
             val base=build(c)
-            NativeDeltaManifest.verify(m,base,System.currentTimeMillis())
+            if(NativeLatestRelease.isFull(m))NativeLatestRelease.verifyOffer(m,base,System.currentTimeMillis()) else NativeDeltaManifest.verify(m,base,System.currentTimeMillis())
             val target=m.getLong("targetBuild");val expiry=m.getLong("expiresAt")
             val p=prefs(c)
             val same=p.getInt("base",-1)==base&&p.getLong("target",-1)==target&&p.getString("hash","")==m.getString("targetSha256")
