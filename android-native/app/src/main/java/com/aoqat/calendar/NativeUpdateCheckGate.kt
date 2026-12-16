@@ -16,6 +16,14 @@ internal object NativeUpdateCheckGate {
         if(!p.edit().putLong(key,now).commit())return interval
         return 0L
     }
-    fun reserveManual(c:Context)=reserve(c,"manual",MANUAL_INTERVAL)
+    @Synchronized fun reserveManual(c:Context):Long{
+        val wait=reserve(c,"manual",MANUAL_INTERVAL)
+        if(wait==0L)c.getSharedPreferences("native_update_check_gate_v1",Context.MODE_PRIVATE)
+            .edit().putLong("auto",System.currentTimeMillis()).commit()
+        return wait
+    }
     fun reserveAuto(c:Context)=reserve(c,"auto",AUTO_INTERVAL)
+    // Android's six-hour job has its own periodic budget. Skip only a very
+    // recent foreground/manual check, rather than skipping an entire period.
+    fun reservePeriodic(c:Context)=reserve(c,"auto",MANUAL_INTERVAL)
 }

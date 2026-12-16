@@ -11,7 +11,7 @@ for token in ["NativeDeltaManifest.verify","NativeDeltaCodec.hash(output)","Nati
     assert token in a,token
 assert all("U09"+x in a for x in "ABCDE")
 assert 'reserveAuto(a)' in Path(root+"NativeDeltaFeed.kt").read_text()
-assert 'reserveAuto(this)' in Path(root+"NativeDeltaNoticeJob.kt").read_text()
+assert 'reservePeriodic(this)' in Path(root+"NativeDeltaNoticeJob.kt").read_text()
 assert 'setPeriodic(PERIOD)' in Path(root+"NativeDeltaNotice.kt").read_text()
 assert 'manualUpdateCheckAvailable' in Path("android-native/prepare-production-b153.py").read_text()
 print("B184 scope and security contract checks passed")
