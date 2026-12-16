@@ -422,6 +422,8 @@ class MainActivity : Activity() {
         if (::webUpdates.isInitialized) webUpdates.check()
         if (BuildConfig.OWNER_PILOT_ENABLED) {
             PilotCloud.maybeSend(this)
+            NativeDeltaFeed.check(this)
+            window.decorView.postDelayed({if(!isFinishing&&!isDestroyed&&hasWindowFocus())NativeUpdateReports.maybeAsk(this)},1800L)
             ownerPilotOtaHandler.removeCallbacks(ownerPilotOtaPoll)
             ownerPilotOtaHandler.postDelayed(ownerPilotOtaPoll, WebUpdates.MIN_CHECK_INTERVAL_MS)
         }

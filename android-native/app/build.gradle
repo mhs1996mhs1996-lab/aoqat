@@ -87,6 +87,15 @@ android {
     }
 }
 
+// Pilot-only upgrade; production version and signer remain unchanged.
+androidComponents {
+    onVariants(selector().withBuildType("ownerPilot")) { variant ->
+        variant.outputs.each { output ->
+            output.versionCode.set(183)
+            output.versionName.set("2.13.32-owner-test")
+        }
+    }
+}
 def webSourceRoot = rootProject.projectDir.parentFile
 def webAssetDir = file("$projectDir/src/main/assets/www")
 def apkOverrideRoot = file("$rootProject.projectDir/apk-overrides")

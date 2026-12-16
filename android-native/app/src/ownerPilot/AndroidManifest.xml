@@ -3,7 +3,25 @@
     xmlns:tools="http://schemas.android.com/tools">
     <!-- Launcher display name ONLY for the isolated ownerPilot build.
          The normal release/debug application labels remain untouched. -->
-    <application
-        android:label="أوقات الصلاة — تجريبي"
-        tools:replace="android:label" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+    <application android:label="أوقات الصلاة — تجريبي" tools:replace="android:label">
+        <service android:name=".NativeDeltaNoticeJob" android:exported="true" android:permission="android.permission.BIND_JOB_SERVICE"/>
+        <receiver android:name=".NativeDeltaNoticeLaterReceiver" android:exported="false"/>
+        <activity android:name=".NativeDeltaActivity" android:exported="true" android:label="تحديث التجريبية" android:excludeFromRecents="true" android:configChanges="orientation|screenSize|keyboardHidden">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:scheme="content" android:mimeType="application/vnd.aoqat.pilot.delta"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="application/vnd.aoqat.pilot.delta"/>
+                <data android:mimeType="application/octet-stream"/>
+            </intent-filter>
+        </activity>
+        <provider android:name=".NativeDeltaProvider" android:authorities="${applicationId}.native-delta" android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/native_delta_paths"/>
+        </provider>
+    </application>
 </manifest>

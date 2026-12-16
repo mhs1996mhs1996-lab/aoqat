@@ -88,8 +88,8 @@ class OwnerPilotActivity : Activity() {
             }
         }
         val inspect = Button(this).apply {
-            text = "التحقق من تحديث جديد"
-            setOnClickListener { checkPublishedPilotUpdate() }
+            text = "التحقق من تحديث APK تجريبي"
+            setOnClickListener { startActivity(Intent(this@OwnerPilotActivity,NativeDeltaActivity::class.java).setAction(NativeDeltaNotice.DETAILS)) }
         }
         val advanced = Button(this).apply {
             text = "خيارات متقدمة (ZIP احتياطي)"
@@ -104,7 +104,8 @@ class OwnerPilotActivity : Activity() {
         select.visibility = View.GONE
         status.visibility = View.GONE
         val cloud=Button(this).apply { text="اختبار الإدارة السحابية";setOnClickListener{openCloud()} }
-        listOf(title, pilotState, inspect, reopen, cloud, advanced, select, status).forEach {
+        val reports=Button(this).apply{text="تقارير تحديثات التجريبية";setOnClickListener{NativeUpdateReports.settings(this@OwnerPilotActivity)}}
+        listOf(title, pilotState, inspect, reports, reopen, cloud, advanced, select, status).forEach {
             layout.addView(it, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
@@ -154,7 +155,7 @@ class OwnerPilotActivity : Activity() {
             active != null -> "يوجد تحديث مسجّل نشط، دون تأكيد بدء تشغيل موثوق."
             else -> "ماكو تحديث نشط مسجّل حالياً."
         }
-        pilotState.text = "التحديث المفعّل: $last\n$state"
+        pilotState.text = "بناء التجريبية: B"+packageManager.getPackageInfo(packageName,0).versionCode+"\nتحديث ملفات الويب: $last\n$state"
     }
 
     /** Display published sequence only; WebUpdates still verifies the signed
@@ -165,7 +166,7 @@ class OwnerPilotActivity : Activity() {
         pilotState.text = "جارٍ التحقق..."
         Thread {
             val result = try {
-                val address = URL("https://raw.githubusercontent.com/mhs1996mhs1996-lab/aoqat/owner-pilot-ota/android-updates/owner-pilot/build-150/manifest.json")
+                val address = URL("https://raw.githubusercontent.com/mhs1996mhs1996-lab/aoqat/owner-pilot-ota/android-updates/owner-pilot/build-${packageManager.getPackageInfo(packageName,0).versionCode}/manifest.json")
                 val connection = address.openConnection() as HttpURLConnection
                 connection.connectTimeout = 7000
                 connection.readTimeout = 7000
@@ -176,7 +177,7 @@ class OwnerPilotActivity : Activity() {
                     require(payload.length in 1..131072)
                     val manifest = JSONObject(payload)
                     require(manifest.optString("channel") == "owner-pilot")
-                    require(manifest.optInt("nativeBuild") == 150)
+                    require(manifest.optInt("nativeBuild") == packageManager.getPackageInfo(packageName,0).versionCode)
                     require(manifest.optString("signature").length >= 70)
                     val latest = manifest.getLong("sequence")
                     val last = getSharedPreferences("web_updates_v3_owner_pilot", MODE_PRIVATE)
@@ -208,7 +209,7 @@ class OwnerPilotActivity : Activity() {
             problem is ZipException -> "ملف ZIP غير سليم أو تالف."
             else -> when (problem.message) {
                 "ZIP belongs to another build" ->
-                    "ملف ZIP لا يحتوي حزمة البناء 150 المطلوبة. احتمال اخترت ملف الأرشيف الخارجي بدل الحزمة الداخلية."
+                    "ملف ZIP لا يحتوي حزمة البناء الحالي المطلوبة. احتمال اخترت ملف الأرشيف الخارجي بدل الحزمة الداخلية."
                 "Forbidden OTA member", "Duplicate / excessive files",
                 "OTA package contains missing or unexpected files",
                 "Unsupported OTA paths" ->
