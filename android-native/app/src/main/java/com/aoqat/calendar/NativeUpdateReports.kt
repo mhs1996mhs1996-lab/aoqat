@@ -22,6 +22,7 @@ internal object NativeUpdateReports {
     private val worker=Executors.newSingleThreadExecutor()
     private val flushing=AtomicBoolean(false)
     private var lastAttempt=0L
+    @Volatile private var retryDelay=60000L
     private var consentDialog: java.lang.ref.WeakReference<AlertDialog>?=null
     private fun consentPrefs(c:Context)=c.getSharedPreferences("native_report_consent_v3",Context.MODE_PRIVATE)
     private fun choice(c:Context,value:String){consentPrefs(c).edit().putString("decision",value).apply()}
@@ -217,7 +218,7 @@ internal object NativeUpdateReports {
         }catch(_:Exception){}
     }
     fun reconcile(c:Context){
-        if(!enabled(c))return
+        if(!enabled(c)||synchronized(this){read(c)?.optJSONObject("pending")==null})return
         val ctx=c.applicationContext
         worker.execute{
             try{
@@ -230,26 +231,27 @@ internal object NativeUpdateReports {
                     if(o.optJSONObject("pending")?.toString()!=p.toString())return@synchronized
                     o.remove("pending");append(ctx,o,base,target,if(matches)"installed" else "unknown",if(matches)"" else "UNKNOWN")
                 }
-            }catch(_:Exception){}finally{flush(ctx,true)}
+            }catch(_:Exception){}finally{flush(ctx)}
         }
     }
     fun flush(c:Context,force:Boolean=false){
         if(!enabled(c))return
         synchronized(this){
             val now=android.os.SystemClock.elapsedRealtime()
-            if(!force&&lastAttempt!=0L&&now-lastAttempt<60000)return
+            if(!force&&lastAttempt!=0L&&now-lastAttempt<retryDelay)return
             if(!flushing.compareAndSet(false,true))return
             lastAttempt=now
         }
         val ctx=c.applicationContext
         worker.execute{
+            var failed=false
             try{
-                if(!ensureRegistration(ctx))return@execute
+                if(!ensureRegistration(ctx)){failed=true;return@execute}
                 repeat(128){
                     val o=synchronized(this){read(ctx)}?:return@execute
                     val event=o.getJSONArray("queue").optJSONObject(0)?:return@execute
                     val payload=JSONObject().put("p_id",o.getString("id")).put("p_secret",o.getString("secret")).put("p_event",event)
-                    if(!send(payload))return@execute
+                    if(!send(payload)){failed=true;return@execute}
                     synchronized(this){
                         val latest=read(ctx)?:return@synchronized
                         if(latest.getString("id")!=o.getString("id"))return@synchronized
@@ -257,7 +259,10 @@ internal object NativeUpdateReports {
                         if(q.optJSONObject(0)?.optLong("event_sequence")==event.getLong("event_sequence")){q.remove(0);write(ctx,latest)}
                     }
                 }
-            }catch(_:Exception){}finally{flushing.set(false)}
+            }catch(_:Exception){failed=true}finally{
+                retryDelay=if(failed)(retryDelay*2).coerceAtMost(30L*60*1000) else 60000L
+                flushing.set(false)
+            }
         }
     }
     private fun ensureRegistration(c:Context):Boolean{

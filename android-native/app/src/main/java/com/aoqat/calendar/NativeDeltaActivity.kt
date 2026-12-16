@@ -93,7 +93,7 @@ open class NativeDeltaActivity:Activity(){
                 if(isFinishing||isDestroyed)return@runOnUiThread
                 busy=false
                 if(m==null){
-                    showError("لم يتم العثور على تحديث متوافق، أو تعذر الاتصال."+(if(manual)"\nيمكن التحقق يدوياً كل 30 دقيقة." else " يمكنك إعادة المحاولة."))
+                    showError("لم يتم العثور على تحديث متوافق، أو تعذر الاتصال."+(if(manual)"\nيمكن التحقق يدوياً كل 30 دقيقة. تظهر تحديثات الاختبار بإشعار منفصل." else " يمكنك إعادة المحاولة."))
                     retry.visibility=if(manual)View.GONE else View.VISIBLE
                 }else{
                     reportTarget=m.getInt("targetBuild")
