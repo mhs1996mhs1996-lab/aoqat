@@ -1,0 +1,52 @@
+name: B183 pilot owner unsigned APK — no distribution
+on:
+  push:
+    branches: [test/pilot-b183-permanent-latest-20261216]
+permissions:
+  contents: read
+jobs:
+  qa:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - name: Verify scope
+        run: |
+          python3 security/check-no-private-keys.py
+          python3 security/check-sacred-content.py
+          git diff --exit-code bbffd904066e5c32808d99d35bb934e9dbc68577 HEAD -- index.html js css data assets android-updates android-native/app/src/release
+          git fetch --no-tags origin owner-pilot-ota
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17'}
+      - uses: gradle/actions/setup-gradle@v4
+        with: {gradle-version: '8.9'}
+      - name: Preserve signed B150 pilot web content
+        run: |
+          gradle -p android-native --no-daemon :app:syncWebAssets
+          python3 security/pilot-b183-preserve-signed-web.py
+      - name: Build and test isolated pilot
+        run: |
+          gradle -p android-native --no-daemon -x :app:syncWebAssets :app:testOwnerPilotUnitTest --tests 'com.aoqat.calendar.NativeDeltaCodecTest' --tests 'com.aoqat.calendar.NativeDeltaManifestTest' --tests 'com.aoqat.calendar.NativeLatestReleaseTest' --tests 'com.aoqat.calendar.LockScreenBoundaryRetentionTest' --tests 'com.aoqat.calendar.LockScreenIqamaTest'
+          gradle -p android-native --no-daemon -x :app:syncWebAssets :app:assembleOwnerPilot
+      - name: Verify APK identity and exact snapshot
+        run: |
+          mkdir -p output
+          cp android-native/app/build/outputs/apk/ownerPilot/*unsigned.apk output/aoqat-pilot-b183-unsigned.apk
+          AAPT=$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -1)
+          "$AAPT" dump badging output/aoqat-pilot-b183-unsigned.apk | grep -F "package: name='com.aoqat.calendar.ownerpilot' versionCode='183'"
+          python3 - <<'PY'
+          import zipfile,subprocess,json,hashlib
+          m=json.loads(subprocess.check_output(["git","show","bc79001121d9cbaa214ae404fc936bfce0c6fe14:android-updates/owner-pilot/build-150/manifest.json"]))
+          with zipfile.ZipFile("output/aoqat-pilot-b183-unsigned.apk") as z:
+              for p,h in m["files"].items():
+                  assert hashlib.sha256(z.read("assets/www/"+p)).hexdigest()==h,p
+          PY
+          cd output
+          sha256sum aoqat-pilot-b183-unsigned.apk > aoqat-pilot-b183-unsigned.apk.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aoqat-pilot-b183-unsigned
+          path: output/
+          if-no-files-found: error
+          compression-level: 0
