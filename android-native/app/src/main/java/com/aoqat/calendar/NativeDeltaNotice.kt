@@ -15,7 +15,8 @@ internal object NativeDeltaNotice {
     const val LATER="com.aoqat.calendar.NATIVE_DELTA_LATER"
     const val ID=60531
     const val JOB=60532
-    const val PERIOD=30L*60*1000
+    const val PERIOD=NativeUpdateCheckGate.AUTO_INTERVAL
+    private const val DISMISS_DELAY=30L*60*1000
     const val DISMISSED="com.aoqat.calendar.NATIVE_DELTA_DISMISSED"
     private const val LATER_DELAY=6L*60*60*1000
     private const val MAX_REPOSTS=3
@@ -47,7 +48,7 @@ internal object NativeDeltaNotice {
         val expiry=i.getLongExtra("expiry",-1)
         if(base!=build(c)||p.getInt("base",-1)!=base||p.getLong("target",-1)!=target||p.getLong("expiry",-1)!=expiry||expiry<=System.currentTimeMillis())return
         val now=System.currentTimeMillis()
-        val delay=if(i.action==LATER)LATER_DELAY else PERIOD
+        val delay=if(i.action==LATER)LATER_DELAY else DISMISS_DELAY
         if(p.getInt("reposts",0)<MAX_REPOSTS && p.getLong("next",0L)==0L)
             p.edit().putLong("next",now+delay).apply()
         if(i.action==LATER){

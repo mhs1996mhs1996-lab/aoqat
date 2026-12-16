@@ -35,8 +35,8 @@ android {
         applicationId 'com.aoqat.calendar'
         minSdk 26
         targetSdk 34
-        versionCode 182 // Permanent latest-release migration base
-        versionName '2.13.31'
+        versionCode 184 // Main update efficiency candidate
+        versionName '2.13.33'
     }
 
     buildFeatures { buildConfig true }
@@ -140,6 +140,7 @@ tasks.register('syncWebAssets', Sync) {
 preBuild.dependsOn(tasks.named('syncWebAssets'))
 
 dependencies {
+    implementation 'com.android.tools.build:apksig:8.7.3' // Independent signed APK verification fallback
     implementation 'androidx.core:core-ktx:1.15.0'
     implementation 'androidx.webkit:webkit:1.18.0' // Local HTTPS appassets origin; no runtime server
     testImplementation 'junit:junit:4.13.2'

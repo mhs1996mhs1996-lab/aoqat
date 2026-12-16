@@ -18,7 +18,7 @@ internal object NativeDeltaFeed {
     const val ACTION="com.aoqat.calendar.CHECK_SIGNED_NATIVE_DELTA"
     private val worker=Executors.newSingleThreadExecutor()
     private val checking=AtomicBoolean(false)
-    @Volatile private var lastCheck=0L
+    const val MANUAL="com.aoqat.calendar.MANUAL_UPDATE_CHECK"
     fun allowed(a:Context)=!BuildConfig.OWNER_PILOT_ENABLED && BuildConfig.BUILD_TYPE=="release" && a.packageName=="com.aoqat.calendar"
     internal fun path(build:Int,file:String):String {
         require(build>=160 && file in listOf("manifest.json","patch.aqd"))
@@ -63,10 +63,8 @@ internal object NativeDeltaFeed {
         NativeUpdateReports.flush(a)
         NativeDeltaNotice.schedule(a)
         NativeDeltaNotice.clearObsolete(a)
-        val now=android.os.SystemClock.elapsedRealtime()
-        if(lastCheck!=0L && now-lastCheck<300000L)return
         if(!checking.compareAndSet(false,true))return
-        lastCheck=now
+        if(NativeUpdateCheckGate.reserveAuto(a)!=0L){checking.set(false);return}
         worker.execute{
             try{
                 val m=compatible(a)

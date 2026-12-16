@@ -56,7 +56,7 @@ open class NativeDeltaActivity:Activity(){
         window.decorView.systemUiVisibility=View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;layoutDirection=View.LAYOUT_DIRECTION_RTL;gravity=android.view.Gravity.CENTER;setPadding(dp(24),dp(24),dp(24),dp(24));setBackgroundColor(Color.rgb(248,250,252))}
         fun label(s:String,size:Float)=TextView(this).apply{text=s;textSize=size;gravity=android.view.Gravity.CENTER;setTextColor(Color.rgb(26,45,76));setPadding(0,dp(9),0,dp(9))}
-        detailsMode=intent.action==NativeDeltaNotice.DETAILS
+        detailsMode=intent.action in listOf(NativeDeltaNotice.DETAILS,NativeDeltaFeed.MANUAL)
         panel.addView(label(if(detailsMode)"تفاصيل التحديث" else "تحديث أوقات الصلاة",23f))
         progress=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=100;isIndeterminate=false};panel.addView(progress,LinearLayout.LayoutParams(-1,dp(12)))
         result=label("جارٍ التحقق من ملف التحديث…",16f);panel.addView(result)
@@ -77,18 +77,27 @@ open class NativeDeltaActivity:Activity(){
     }
     private fun loadDetails(){
         if(busy||!allowed())return
+        val manual=intent.action==NativeDeltaFeed.MANUAL
+        if(manual){
+            val wait=NativeUpdateCheckGate.reserveManual(this)
+            if(wait>0L){showError("يمكن التحقق مجدداً بعد "+((wait+59999L)/60000L)+" دقيقة.");return}
+        }
         busy=true;reportTarget=0;install.visibility=View.GONE;retry.visibility=View.GONE
         progress.visibility=View.GONE;result.text="جارٍ التحقق من توفر التحديث…"
         worker.execute{
             val m=try{NativeDeltaFeed.compatible(this)}catch(_:Exception){null}
+            if(manual){
+                try{OwnerPrivateTest.check(this){!isFinishing&&!isDestroyed}}catch(_:Exception){}
+            }
             runOnUiThread{
                 if(isFinishing||isDestroyed)return@runOnUiThread
                 busy=false
                 if(m==null){
-                    showError("لا يوجد تحديث متوافق حالياً، أو تعذر الاتصال. يمكنك إعادة المحاولة.")
-                    retry.visibility=View.VISIBLE
+                    showError("لم يتم العثور على تحديث متوافق، أو تعذر الاتصال."+(if(manual)"\nيمكن التحقق يدوياً كل 30 دقيقة." else " يمكنك إعادة المحاولة."))
+                    retry.visibility=if(manual)View.GONE else View.VISIBLE
                 }else{
                     reportTarget=m.getInt("targetBuild")
+                    if(manual)NativeUpdateReports.record(this,build,reportTarget,"detected")
                     val size=String.format(java.util.Locale.US,"%.2f",m.getLong("patchSize")/1000000.0)
                     result.text="البناء الحالي: B$build\nالبناء الجديد: B$reportTarget\nحجم التحديث: $size MB\n${if(NativeLatestRelease.isFull(m))"تحديث تراكمي كامل" else "تحديث تفاضلي مصغّر"}\nتم التحقق من بيانات التحديث"
                     install.text="تحديث الآن";install.setTextColor(Color.rgb(53,92,166));install.visibility=View.VISIBLE
@@ -241,14 +250,29 @@ open class NativeDeltaActivity:Activity(){
     @Suppress("DEPRECATION")
     private fun verifyApk(file:File,target:Long){
         val flags=if(android.os.Build.VERSION.SDK_INT>=28)PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
-        val current=packageManager.getPackageInfo(packageName,flags)
-        val candidate=packageManager.getPackageArchiveInfo(file.absolutePath,flags)?:error("APK invalid")
+        phase("U09A","قراءة هوية APK",97)
+        val signed=try{packageManager.getPackageArchiveInfo(file.absolutePath,flags)}catch(_:Exception){null}
+        val candidate=signed?:packageManager.getPackageArchiveInfo(file.absolutePath,0)?:error("APK metadata unavailable")
+        phase("U09B","مطابقة اسم الحزمة ورقم البناء",97)
         require(candidate.packageName==packageName)
         val version=if(android.os.Build.VERSION.SDK_INT>=28)candidate.longVersionCode else candidate.versionCode.toLong()
         require(version==target&&version>build)
+        phase("U09C","قراءة شهادة النسخة المثبتة",97)
+        val current=packageManager.getPackageInfo(packageName,flags)
         val old=if(android.os.Build.VERSION.SDK_INT>=28)current.signingInfo?.apkContentsSigners else current.signatures
-        val next=if(android.os.Build.VERSION.SDK_INT>=28)candidate.signingInfo?.apkContentsSigners else candidate.signatures
-        require(!old.isNullOrEmpty()&&!next.isNullOrEmpty()&&old.toSet()==next.toSet()){"APK signer mismatch"}
+        require(!old.isNullOrEmpty())
+        val next=if(android.os.Build.VERSION.SDK_INT>=28)signed?.signingInfo?.apkContentsSigners else signed?.signatures
+        phase("U09D","التحقق من توقيع APK الناتج",98)
+        // Fall back only to independent cryptographic verification, never to trusting an unsigned file.
+        val verified=if(!next.isNullOrEmpty())next.toSet() else {
+            val sdk=android.os.Build.VERSION.SDK_INT
+            val v=com.android.apksig.ApkVerifier.Builder(file)
+                .setMinCheckedPlatformVersion(sdk).setMaxCheckedPlatformVersion(sdk).build().verify()
+            require(v.isVerified&&v.signerCertificates.isNotEmpty())
+            v.signerCertificates.map{android.content.pm.Signature(it.encoded)}.toSet()
+        }
+        phase("U09E","مطابقة شهادة التوقيع",98)
+        require(old.toSet()==verified){"APK signer mismatch"}
     }
 
     private fun maybeAutoInstall(){

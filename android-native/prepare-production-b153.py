@@ -31,7 +31,7 @@ WELCOME_TIMER_RELEASE='if(!window.AndroidNative?.configureAdhan||pilotPrivacyWel
 OLD_KEY='pilotPrivacyWelcomeSeenV1'
 NEW_KEY='aoqatPrivacyWelcomeSeenV1'
 PILOT_ABOUT='أوقات الصلاة في الحويجة وضواحيها · التجريبي 2.12 (بناء 150)'
-PRODUCTION_ABOUT='أوقات الصلاة في الحويجة وضواحيها · النسخة الرئيسية 2.13.31 (بناء 182)'
+PRODUCTION_ABOUT='أوقات الصلاة في الحويجة وضواحيها · النسخة الرئيسية 2.13.33 (بناء 184)'
 PILOT_ABOUT_ACTION='النسخة التجريبية تستقبل تحديثات OTA الموقّعة تلقائياً عند اتصال التطبيق بالإنترنت.'
 PRODUCTION_ABOUT_ACTION='النسخة الرئيسية تستقبل تحديثات OTA الآمنة والموقّعة بعد اعتمادها ونشرها على القناة الرئيسية.'
 
@@ -207,6 +207,11 @@ def main():
     bundle=apply_b175_menu(release,bundle)
     from production_b177_privacy import apply as apply_b177_privacy
     bundle=apply_b177_privacy(release,bundle,ROOT)
+    # Main-only update check action; signed pilot and hosted web remain unchanged.
+    before=release[report_name].decode("utf-8")
+    after=replace_one(before,'    MENU_ROWS.forEach(([id,icon,label])=>{','    if(window.AndroidNative?.manualUpdateCheckAvailable?.()){const b=document.createElement("button");b.type="button";b.className="web-drawer-row";b.innerHTML=\'<span class="ico">🔄</span><span class="txt">التحقق من وجود تحديث</span>\';b.onclick=()=>window.AndroidNative.openManualUpdateCheck();mainList.appendChild(b);}\n    MENU_ROWS.forEach(([id,icon,label])=>{',"B184 manual update action")
+    bundle=replace_one(bundle,before.strip(),after.strip(),"B184 bundled manual update")
+    release[report_name]=after.encode("utf-8")
     release[bundle_name]=bundle.encode("utf-8")
     assert "configureQuietSettings" in corrected and ".focus(" not in corrected
     assert release["index.html"]==approved["index.html"]

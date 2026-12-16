@@ -16,7 +16,7 @@ class NativeDeltaNoticeJob:JobService(){
         NativeDeltaNotice.clearObsolete(this)
         NativeUpdateReports.reconcile(this)
         NativeUpdateReports.flush(this)
-        if(!NativeDeltaNotice.enabled(this))return false
+        if(!NativeDeltaNotice.enabled(this)||NativeUpdateCheckGate.reserveAuto(this)!=0L)return false
         val token=++generation
         executor.execute{
             val found=try{NativeDeltaFeed.compatible(this)}catch(_:Exception){null}
