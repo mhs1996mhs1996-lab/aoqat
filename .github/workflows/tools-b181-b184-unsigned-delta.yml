@@ -1,0 +1,32 @@
+name: B181 to B184 small unsigned rebuild — existing approved candidate
+on:
+  push:
+    branches: [tools/b181-b184-unsigned-delta-20261216]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  small-download:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: aoqat-main-b181-unsigned
+          run-id: 49237682477
+          github-token: ${{ github.token }}
+          path: old
+      - uses: actions/download-artifact@v4
+        with:
+          name: aoqat-main-b184-unsigned
+          run-id: 49861786648
+          github-token: ${{ github.token }}
+          path: new
+      - name: Verify byte-exact reconstruction of existing B184
+        run: python3 tools/unsigned-b181-b184-rebuild.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aoqat-b181-b184-small-unsigned-rebuild
+          path: output/
+          if-no-files-found: error
