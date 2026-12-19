@@ -234,9 +234,17 @@ internal object NativeUpdateReports {
             }catch(_:Exception){}finally{flush(ctx)}
         }
     }
+    private fun registrationDue(o:JSONObject,build:Int,now:Long):Boolean{
+        if(!o.optBoolean("autoEnroll"))return false
+        val rapid=o.optBoolean("testGroup")||(o.optJSONArray("queue")?.length()?:0)>0
+        return ReportSyncPolicy.registrationDue(o.optBoolean("registered"),o.optInt("registeredBuild"),build,o.optLong("registeredAt"),now,rapid)
+    }
     fun flush(c:Context,force:Boolean=false){
-        if(!enabled(c))return
+        if(!NativeDeltaFeed.allowed(c))return
         synchronized(this){
+            val state=read(c)?:return
+            // No pending report and no registration due: do not even start a worker.
+            if(!force&&state.getJSONArray("queue").length()==0&&!registrationDue(state,current(c),System.currentTimeMillis()))return
             val now=android.os.SystemClock.elapsedRealtime()
             if(!force&&lastAttempt!=0L&&now-lastAttempt<retryDelay)return
             if(!flushing.compareAndSet(false,true))return
@@ -247,17 +255,28 @@ internal object NativeUpdateReports {
             var failed=false
             try{
                 if(!ensureRegistration(ctx)){failed=true;return@execute}
-                repeat(128){
+                var budget=128
+                var batchAvailable=true
+                while(budget>0){
                     val o=synchronized(this){read(ctx)}?:return@execute
-                    val event=o.getJSONArray("queue").optJSONObject(0)?:return@execute
-                    val payload=JSONObject().put("p_id",o.getString("id")).put("p_secret",o.getString("secret")).put("p_event",event)
-                    if(!send(payload)){failed=true;return@execute}
-                    synchronized(this){
-                        val latest=read(ctx)?:return@synchronized
-                        if(latest.getString("id")!=o.getString("id"))return@synchronized
-                        val q=latest.getJSONArray("queue")
-                        if(q.optJSONObject(0)?.optLong("event_sequence")==event.getLong("event_sequence")){q.remove(0);write(ctx,latest)}
+                    val q=o.getJSONArray("queue")
+                    if(q.length()==0)return@execute
+                    val count=ReportSyncPolicy.batchSize(q.length(),budget,batchAvailable)
+                    val events=(0 until count).map{q.getJSONObject(it)}
+                    val identity=JSONObject().put("p_id",o.getString("id")).put("p_secret",o.getString("secret"))
+                    val accepted=if(count>1){
+                        val receipt=sendBatch(identity.put("p_events",JSONArray(events)),count)
+                        // A missing NEW route is the only fallback. Existing server/clients keep working.
+                        if(receipt==null){batchAvailable=false;continue}
+                        receipt
+                    }else{
+                        if(!send(identity.put("p_event",events[0]))){failed=true;return@execute}
+                        1
                     }
+                    if(accepted>0&&!acknowledge(ctx,o.getString("id"),events,accepted))return@execute
+                    budget-=accepted
+                    // The server confirms an ordered prefix only. Keep all unconfirmed events.
+                    if(accepted<count){failed=true;return@execute}
                 }
             }catch(_:Exception){failed=true}finally{
                 retryDelay=if(failed)(retryDelay*2).coerceAtMost(30L*60*1000) else 60000L
@@ -269,7 +288,7 @@ internal object NativeUpdateReports {
         val o=synchronized(this){read(c)}?:return false
         if(!o.optBoolean("autoEnroll"))return true // preserve existing owner-paired consent
         val now=System.currentTimeMillis();val build=current(c)
-        if(o.optBoolean("registered")&&o.optInt("registeredBuild")==build&&now-o.optLong("registeredAt") in 0L..(6L*60*60*1000))return true
+        if(!registrationDue(o,build,now))return true
         val payload=JSONObject().put("p_id",o.getString("id")).put("p_secret",o.getString("secret"))
             .put("p_build",build).put("p_model",("${Build.MANUFACTURER} ${Build.MODEL}").take(100))
             .put("p_sdk",Build.VERSION.SDK_INT).put("p_create",!o.optBoolean("registered"))
@@ -280,6 +299,36 @@ internal object NativeUpdateReports {
             latest.put("registered",true).put("registeredBuild",build).put("registeredAt",now);write(c,latest)
         }
         return true
+    }
+    private fun acknowledge(c:Context,id:String,events:List<JSONObject>,count:Int):Boolean{
+        val confirmed=ReportSyncPolicy.confirmedSequences(events.map{it.getLong("event_sequence")},count)
+        synchronized(this){
+            val latest=read(c)?:return false
+            if(latest.getString("id")!=id)return false
+            val q=latest.getJSONArray("queue")
+            val retained=JSONArray()
+            for(i in 0 until q.length()){
+                val event=q.getJSONObject(i)
+                if(event.getLong("event_sequence") !in confirmed)retained.put(event)
+            }
+            latest.put("queue",retained);write(c,latest)
+        }
+        return true
+    }
+
+    /** Only a not-yet-deployed endpoint may fall back. Transport failures retain the queue. */
+    private fun sendBatch(o:JSONObject,count:Int):Int?{
+        val c=URL(endpoint+"aoqat_update_submit_batch").openConnection() as HttpsURLConnection
+        try{
+            c.instanceFollowRedirects=false;c.connectTimeout=8000;c.readTimeout=8000;c.requestMethod="POST";c.doOutput=true
+            c.setRequestProperty("apikey",apiKey);c.setRequestProperty("Content-Type","application/json")
+            c.outputStream.use{it.write(o.toString().toByteArray(Charsets.UTF_8))}
+            val status=c.responseCode
+            if(status==404||status==405)return null
+            if(status!=200)throw java.io.IOException("Report batch unavailable")
+            val response=c.inputStream.bufferedReader().use{it.readLine()}?:""
+            return ReportSyncPolicy.receipt(response,count)?:throw java.io.IOException("Invalid report acknowledgment")
+        }finally{c.disconnect()}
     }
     private fun send(o:JSONObject,route:String="aoqat_update_submit"):Boolean{
         require(route in setOf("aoqat_update_submit","aoqat_update_feedback_submit","aoqat_update_withdraw","aoqat_update_enroll","aoqat_group_consent_set"))

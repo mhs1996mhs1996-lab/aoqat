@@ -35,8 +35,8 @@ android {
         applicationId 'com.aoqat.calendar'
         minSdk 26
         targetSdk 34
-        versionCode 184 // Main update efficiency candidate
-        versionName '2.13.33'
+        versionCode 185 // Main report traffic candidate
+        versionName '2.13.34'
     }
 
     buildFeatures { buildConfig true }
